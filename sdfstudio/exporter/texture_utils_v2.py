@@ -15,7 +15,7 @@
 """
 Texture utils v2 - Improved texture export with GPU rasterization and multi-view support.
 
-Path A: GPU rasterization (nvdiffrast) + fast mesh I/O (trimesh) + multi-direction averaging
+Path A: GPU rasterization (nvdiffrast) + fast mesh I/O (trimesh) + RGB from training-camera directions
 Path B: Render-and-reproject using synthetic NeRF views
 """
 
@@ -372,52 +372,23 @@ def pad_textures_nearest(
     return padded
 
 
-def generate_hemisphere_directions(normal: Tensor, num_dirs: int = 6) -> Tensor:
-    """Generate directions on a hemisphere oriented along the normal.
+def select_camera_directions(
+    points: Tensor, normals: Tensor, camera_centres: Tensor, num_cameras: int, chunk: int = 65536
+) -> tuple[Tensor, Tensor]:
+    """Viewing directions of the NUM_CAMERAS cameras that face each surface point most directly.
 
-    Args:
-        normal: Surface normal (*, 3)
-        num_dirs: Number of directions to generate
-
-    Returns:
-        directions: (*, num_dirs, 3) unit vectors on hemisphere
+    Returns unit directions from each chosen camera toward its point (N, K, 3) and the cosine between the
+    point's normal and the direction back to that camera (N, K); a cosine <= 0 means the camera does not
+    see the point's front side. Points go in chunks to bound the (chunk, cameras, 3) buffer.
     """
-    device = normal.device
-    shape = normal.shape[:-1]
-
-    # Create orthonormal basis from normal
-    # Find a vector not parallel to normal
-    up = torch.zeros(*shape, 3, device=device)
-    up[..., 2] = 1.0
-
-    # If normal is parallel to up, use different vector
-    parallel_mask = torch.abs(normal[..., 2]) > 0.99
-    up[parallel_mask] = torch.tensor([1.0, 0.0, 0.0], device=device)
-
-    # Gram-Schmidt to get tangent and bitangent
-    tangent = torch.cross(up, normal, dim=-1)
-    tangent = tangent / (tangent.norm(dim=-1, keepdim=True) + 1e-8)
-    bitangent = torch.cross(normal, tangent, dim=-1)
-
-    # Generate directions: normal + ring around it at 45 degrees
-    directions = []
-
-    # Central direction (along normal)
-    directions.append(normal)
-
-    # Ring of directions at ~45 degrees from normal
-    cos_45 = math.cos(math.pi / 4)
-    sin_45 = math.sin(math.pi / 4)
-
-    for i in range(num_dirs - 1):
-        angle = 2 * math.pi * i / (num_dirs - 1)
-        # Direction = cos(45)*normal + sin(45)*(cos(angle)*tangent + sin(angle)*bitangent)
-        ring_dir = cos_45 * normal + sin_45 * (math.cos(angle) * tangent + math.sin(angle) * bitangent)
-        # Normalize to ensure unit vectors
-        ring_dir = ring_dir / (ring_dir.norm(dim=-1, keepdim=True) + 1e-8)
-        directions.append(ring_dir)
-
-    return torch.stack(directions, dim=-2)  # (*, num_dirs, 3)
+    k = min(num_cameras, camera_centres.shape[0])
+    directions, cosines = [], []
+    for start in range(0, points.shape[0], chunk):
+        to_camera = torch.nn.functional.normalize(camera_centres[None] - points[start : start + chunk, None], dim=-1)
+        cosine, index = (to_camera * normals[start : start + chunk, None]).sum(-1).topk(k, dim=1)
+        directions.append(-torch.gather(to_camera, 1, index[..., None].expand(-1, -1, 3)))
+        cosines.append(cosine)
+    return torch.cat(directions), torch.cat(cosines)
 
 
 def unwrap_mesh_with_xatlas_v2(
@@ -612,22 +583,27 @@ def query_nerf_textures(
     origins: Tensor,
     normals: Tensor,
     valid_mask: Tensor,
-    num_directions: int = 6,
+    camera_centres: Tensor,
+    num_cameras: int = 3,
     ray_length: float = 0.1,
     camera_index: int = 0,
 ) -> dict[str, Tensor]:
     """Query NeRF to extract all texture maps (RGB, normals, PBR).
 
-    RGB is averaged across multiple directions (view-dependent).
-    Normals and material properties (diffuse, specular, roughness, tint)
-    are extracted from a single query along the surface normal (intrinsic).
+    RGB is the radiance seen from the training cameras: the cosine-weighted mean over the NUM_CAMERAS cameras
+    that face each texel most directly. The colour network only learned the directions the cameras covered;
+    an orbit above the object never sees its vertical sides head-on, so the radiance along the surface normal
+    is arbitrary there, often near black. Texels no camera faces keep the radiance along the normal.
+    Normals and material properties (diffuse, specular, roughness, tint) come from that single query along
+    the normal.
 
     Args:
         pipeline: NeRF pipeline
         origins: Surface positions (H, W, 3)
         normals: Surface normals (H, W, 3)
         valid_mask: Valid pixel mask (H, W)
-        num_directions: Number of ray directions per texel for RGB averaging
+        camera_centres: Training camera centres in the mesh frame (C, 3)
+        num_cameras: Cameras averaged per texel for RGB
         ray_length: Length of rays to cast
         camera_index: Camera index used for appearance embeddings, if the model uses them.
 
@@ -639,73 +615,56 @@ def query_nerf_textures(
     device = pipeline.device
     H, W = origins.shape[:2]
 
-    # Work only on valid texels to avoid allocating (H*W*num_dirs) buffers.
+    # Work only on valid texels to avoid allocating (H*W*num_cameras) buffers.
     if valid_mask.dtype != torch.bool:
         valid_mask = valid_mask.bool()
-    flat_surface_origins = origins[valid_mask].reshape(-1, 3)  # (N, 3)
-    flat_surface_normals = normals[valid_mask].reshape(-1, 3)  # (N, 3)
+    flat_surface_origins = origins[valid_mask].reshape(-1, 3).to(device)  # (N, 3)
+    flat_surface_normals = normals[valid_mask].reshape(-1, 3).to(device)  # (N, 3)
 
     N = flat_surface_origins.shape[0]
     if N == 0:
         return {"rgb": torch.zeros(H, W, 3, device=device)}
 
-    CONSOLE.print(f"Querying NeRF: {N} valid texels x {num_directions} directions")
-
-    # Generate multiple directions per texel (pointing into surface / away from camera).
-    # We pass -normals so hemisphere points into the surface.
-    directions = generate_hemisphere_directions(-flat_surface_normals, num_directions)  # (N, num_dirs, 3)
-    directions = torch.nn.functional.normalize(directions, dim=-1)
-
-    # Storage for all outputs
-    all_rgb = []
-    other_outputs: dict[str, Tensor] = {}
+    def render(directions: Tensor) -> dict[str, Tensor]:
+        # Rays start half a ray length outside the surface; a (1, N) "image" the model chunks internally.
+        ray_bundle = RayBundle(
+            origins=(flat_surface_origins - 0.5 * ray_length * directions).unsqueeze(0),
+            directions=directions.unsqueeze(0),
+            pixel_area=torch.ones(1, N, 1, device=device),
+            camera_indices=torch.full((1, N, 1), int(camera_index), device=device, dtype=torch.long),
+            directions_norm=torch.ones(1, N, 1, device=device),
+            nears=torch.zeros(1, N, 1, device=device),
+            fars=torch.full((1, N, 1), ray_length, device=device),
+        )
+        return pipeline.model.get_outputs_for_camera_ray_bundle(ray_bundle, progress=True)
 
     with torch.no_grad():
-        for d in range(num_directions):
-            CONSOLE.print(f"[cyan]Rendering direction {d + 1}/{num_directions}")
-            dir_dirs = directions[:, d, :]  # (N, 3)
-            dir_origins = flat_surface_origins - 0.5 * ray_length * dir_dirs  # (N, 3)
+        CONSOLE.print(f"Querying NeRF along the normal: {N} valid texels")
+        outputs = render(-flat_surface_normals)
+        rgb = outputs["rgb"].reshape(N, 3).to(device)
+        other_outputs = {
+            key: outputs[key].reshape(N, -1)
+            for key in ("normal", "diffuse", "specular", "roughness", "tint")
+            if key in outputs
+        }
 
-            # Reshape to (1, N) "image" - the model will chunk internally
-            ray_bundle = RayBundle(
-                origins=dir_origins.unsqueeze(0),  # (1, N, 3)
-                directions=dir_dirs.unsqueeze(0),  # (1, N, 3)
-                pixel_area=torch.ones(1, N, 1, device=device),
-                camera_indices=torch.full((1, N, 1), int(camera_index), device=device, dtype=torch.long),
-                directions_norm=torch.ones(1, N, 1, device=device),
-                nears=torch.zeros(1, N, 1, device=device),
-                fars=torch.full((1, N, 1), ray_length, device=device),
-            )
+        directions, cosines = select_camera_directions(
+            flat_surface_origins, flat_surface_normals, camera_centres.to(device), num_cameras
+        )
+        weights = cosines.clamp_min(0.0)
+        weighted_rgb = torch.zeros_like(rgb)
+        for k in range(directions.shape[1]):
+            CONSOLE.print(f"[cyan]Rendering from the camera ranked {k + 1}/{directions.shape[1]} per texel")
+            weighted_rgb += weights[:, k : k + 1] * render(directions[:, k])["rgb"].reshape(N, 3).to(device)
+        total_weight = weights.sum(dim=1, keepdim=True)
+        seen = total_weight[:, 0] > 0
+        rgb[seen] = weighted_rgb[seen] / total_weight[seen]
+        CONSOLE.print(f"RGB from cameras for {int(seen.sum())}/{N} texels, along the normal for the rest")
 
-            # Inner progress bar shows ray chunking (many samples = good ETA)
-            outputs = pipeline.model.get_outputs_for_camera_ray_bundle(ray_bundle, progress=True)
-
-            # First direction: extract all available outputs for normals/PBR
-            if d == 0:
-                for key in ["normal", "diffuse", "specular", "roughness", "tint"]:
-                    if key in outputs:
-                        # Output shape is (1, N, C), flatten to (N, C)
-                        other_outputs[key] = outputs[key].reshape(N, -1)
-
-            # All directions: collect RGB for averaging
-            all_rgb.append(outputs["rgb"].reshape(N, 3))
-
-    # Average RGB across directions
-    stacked_rgb = torch.stack(all_rgb, dim=1)  # (N, num_dirs, 3)
-    avg_rgb = stacked_rgb.mean(dim=1)  # (N, 3)
-
-    # Reconstruct full textures
-    result = {}
-
-    # RGB (averaged)
-    rgb = torch.zeros(H, W, 3, device=device)
-    rgb[valid_mask] = avg_rgb.to(device)
-    result["rgb"] = rgb
-
-    # Other outputs (single query, not averaged)
+    result = {"rgb": torch.zeros(H, W, 3, device=device)}
+    result["rgb"][valid_mask] = rgb
     for key, value in other_outputs.items():
-        channels = value.shape[-1]
-        tex = torch.zeros(H, W, channels, device=device)
+        tex = torch.zeros(H, W, value.shape[-1], device=device)
         tex[valid_mask] = value.to(device)
         result[key] = tex
 
@@ -889,7 +848,7 @@ def export_textured_mesh_v2(
     pipeline: Pipeline,
     output_dir: Path,
     texture_size: int = 2048,
-    num_directions: int = 6,
+    num_cameras: int = 3,
     use_gpu_rasterization: bool = True,
     pad_px: int = 32,
     camera_index: int = 0,
@@ -902,7 +861,7 @@ def export_textured_mesh_v2(
         pipeline: Trained NeRF/SDF pipeline
         output_dir: Output directory
         texture_size: Texture resolution
-        num_directions: Number of ray directions per texel for averaging
+        num_cameras: Training cameras averaged per texel for RGB
         use_gpu_rasterization: Whether to use GPU rasterization
         pad_px: Number of pixels to dilate charts outward to avoid seam bleeding
         camera_index: Camera index used for appearance embeddings, if the model uses them.
@@ -941,13 +900,15 @@ def export_textured_mesh_v2(
     ray_length = 2.0 * edge_lengths.mean().item()
     CONSOLE.print(f"Ray length: {ray_length:.4f}")
 
-    # Step 3: Query NeRF with multi-direction averaging (RGB) and single query (normals/PBR)
+    # Step 3: Query NeRF: RGB from the training cameras' directions, normals/PBR from one query along the normal
+    camera_centres = pipeline.datamanager.train_dataset.cameras.camera_to_worlds[:, :3, 3]
     textures = query_nerf_textures(
         pipeline,
         origins,
         normals,
         valid_mask,
-        num_directions=num_directions,
+        camera_centres,
+        num_cameras=num_cameras,
         ray_length=ray_length,
         camera_index=camera_index,
     )

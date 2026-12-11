@@ -51,8 +51,8 @@ class TextureMesh:
         It uses a different UV V convention than xatlas, so the exporter must not
         unconditionally flip V for OBJ output.
     """
-    num_directions: int = 1
-    """Number of ray directions per texel for averaging (v2 cpu/gpu only)."""
+    num_cameras: int = 3
+    """Training cameras averaged per texel for the RGB bake (v2 cpu/gpu only)."""
     pad_px: int = 32
     """Number of pixels to dilate charts outward (v2 cpu/gpu/open3d)."""
     num_views: int = 30
@@ -138,7 +138,7 @@ class TextureMesh:
                 pipeline,
                 output_dir=self.output_dir,
                 texture_size=self.num_pixels_per_side,
-                num_directions=self.num_directions,
+                num_cameras=self.num_cameras,
                 use_gpu_rasterization=(self.method == "gpu"),
                 pad_px=self.pad_px,
                 camera_index=0 if self.appearance_idx is None else self.appearance_idx,

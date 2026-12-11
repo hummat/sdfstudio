@@ -14,7 +14,6 @@
     "scripts",
     "sdfstudio/viewer",
     "sdfstudio/process_data",
-    "sdfstudio/exporter",
     "sdfstudio/cameras",
     "sdfstudio/utils/marching_cubes.py",
     "sdfstudio/utils/tensor_dataclass.py"
