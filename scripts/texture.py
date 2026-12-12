@@ -90,6 +90,10 @@ class TextureMesh:
     - "opengl": +Y (glTF default, Blender-friendly)
     - "directx": -Y (flip green channel)
     """
+    normal_fd_step: Optional[float] = None
+    """Bake the normal map from central differences of the SDF over this fraction of the mesh's bounding-box
+    diagonal instead of the analytic gradient (v2 cpu/gpu only). The analytic gradient follows the hash grid's
+    high-frequency bumps; 0.004, about 0.2 mm on a 32 mm miniature, removes them."""
     data: Optional[Path] = None
     """Override the data path stored in config. Useful for loading configs from Docker or different machines."""
 
@@ -143,6 +147,7 @@ class TextureMesh:
                 pad_px=self.pad_px,
                 camera_index=0 if self.appearance_idx is None else self.appearance_idx,
                 normal_map_convention=self.normal_map_convention,
+                normal_fd_step=self.normal_fd_step,
             )
         elif self.method == "open3d":
             CONSOLE.print("[green]Using v2 multiview texture export (open3d)")

@@ -587,6 +587,7 @@ def query_nerf_textures(
     num_cameras: int = 3,
     ray_length: float = 0.1,
     camera_index: int = 0,
+    normal_fd_step: Optional[float] = None,
 ) -> dict[str, Tensor]:
     """Query NeRF to extract all texture maps (RGB, normals, PBR).
 
@@ -595,7 +596,10 @@ def query_nerf_textures(
     an orbit above the object never sees its vertical sides head-on, so the radiance along the surface normal
     is arbitrary there, often near black. Texels no camera faces keep the radiance along the normal.
     Normals and material properties (diffuse, specular, roughness, tint) come from that single query along
-    the normal.
+    the normal. With NORMAL_FD_STEP the normal comes from a second query along the normal in which the SDF
+    gradient is a central difference over that step (field units) instead of the analytic gradient, which
+    follows the hash grid's high-frequency bumps; the colour network takes the gradient as input, so the
+    colours keep the analytic query.
 
     Args:
         pipeline: NeRF pipeline
@@ -606,6 +610,7 @@ def query_nerf_textures(
         num_cameras: Cameras averaged per texel for RGB
         ray_length: Length of rays to cast
         camera_index: Camera index used for appearance embeddings, if the model uses them.
+        normal_fd_step: Finite-difference step for the normal map in field units; None keeps the analytic gradient.
 
     Returns:
         Dict with texture maps. Always contains "rgb". May also contain
@@ -647,6 +652,15 @@ def query_nerf_textures(
             for key in ("normal", "diffuse", "specular", "roughness", "tint")
             if key in outputs
         }
+        if normal_fd_step is not None and "normal" in other_outputs:
+            field = pipeline.model.field
+            analytic, delta = field.config.use_numerical_gradients, field.numerical_gradients_delta
+            field.config.use_numerical_gradients = True
+            field.set_numerical_gradients_delta(normal_fd_step)
+            CONSOLE.print(f"Querying finite-difference normals along the normal, step {normal_fd_step:.5f}")
+            other_outputs["normal"] = render(-flat_surface_normals)["normal"].reshape(N, -1)
+            field.config.use_numerical_gradients = analytic
+            field.set_numerical_gradients_delta(delta)
 
         directions, cosines = select_camera_directions(
             flat_surface_origins, flat_surface_normals, camera_centres.to(device), num_cameras
@@ -853,6 +867,7 @@ def export_textured_mesh_v2(
     pad_px: int = 32,
     camera_index: int = 0,
     normal_map_convention: Literal["opengl", "directx"] = "opengl",
+    normal_fd_step: Optional[float] = None,
 ) -> None:
     """Export textured mesh using improved pipeline.
 
@@ -865,6 +880,8 @@ def export_textured_mesh_v2(
         use_gpu_rasterization: Whether to use GPU rasterization
         pad_px: Number of pixels to dilate charts outward to avoid seam bleeding
         camera_index: Camera index used for appearance embeddings, if the model uses them.
+        normal_fd_step: Bake the normal map from central differences of the SDF over this fraction of the mesh's
+            bounding-box diagonal instead of its analytic gradient; None keeps the analytic gradient.
     """
     device = pipeline.device
     output_dir = Path(output_dir)
@@ -899,6 +916,8 @@ def export_textured_mesh_v2(
     edge_lengths = torch.norm(face_verts[:, 1] - face_verts[:, 0], dim=-1)
     ray_length = 2.0 * edge_lengths.mean().item()
     CONSOLE.print(f"Ray length: {ray_length:.4f}")
+    if normal_fd_step is not None:
+        normal_fd_step *= torch.linalg.norm(vertices.max(dim=0).values - vertices.min(dim=0).values).item()
 
     # Step 3: Query NeRF: RGB from the training cameras' directions, normals/PBR from one query along the normal
     camera_centres = pipeline.datamanager.train_dataset.cameras.camera_to_worlds[:, :3, 3]
@@ -911,6 +930,7 @@ def export_textured_mesh_v2(
         num_cameras=num_cameras,
         ray_length=ray_length,
         camera_index=camera_index,
+        normal_fd_step=normal_fd_step,
     )
 
     # Step 3.5: Seam dilation to avoid seam bleeding / raster gaps without querying outside triangles.
