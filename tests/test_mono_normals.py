@@ -9,7 +9,12 @@ from PIL import Image
 
 from sdfstudio.data.dataparsers.nerfstudio_dataparser import NerfstudioDataParserConfig
 from sdfstudio.data.datasets.base_dataset import InputDataset
-from sdfstudio.model_components.losses import monosdf_normal_loss
+from sdfstudio.model_components.losses import (
+    RelativeL1Loss,
+    dark_pixel_weight,
+    gain_aligned_l1_loss,
+    monosdf_normal_loss,
+)
 
 
 def test_mono_normals_reach_the_batch_in_world_frame(tmp_path):
@@ -76,3 +81,49 @@ def test_zero_confidence_rays_do_not_move_the_normal_loss():
 
     assert monosdf_normal_loss(pred, gt, weight).item() == 0.0
     assert math.isclose(monosdf_normal_loss(pred, gt).item(), (2.0 + 1.0) / 2)
+
+
+def test_iid_npz_reaches_the_batch(tmp_path):
+    Image.new("RGB", (2, 2)).save(tmp_path / "0.png")
+    albedo = np.zeros((2, 2, 3), np.float16)
+    albedo[0, 1] = (0.25, 0.5, 0.75)
+    valid = np.array([[0.0, 1.0], [1.0, 0.0]], np.float16)
+    iid = {"roughness": np.full((2, 2), 0.5, np.float16), "metallic": np.full((2, 2), 0.125, np.float16)}
+    np.savez(tmp_path / "0.npz", albedo=albedo, valid=valid, **iid)
+    frame = {"file_path": "0.png", "iid_path": "0.npz", "transform_matrix": torch.eye(4).tolist()}
+    transforms = {"fl_x": 1.0, "fl_y": 1.0, "cx": 1.0, "cy": 1.0, "h": 2, "w": 2, "frames": [frame]}
+    (tmp_path / "transforms.json").write_text(json.dumps(transforms), encoding="utf-8")
+    config = NerfstudioDataParserConfig(
+        data=tmp_path, orientation_method="none", center_method="none", auto_scale_poses="", train_split_fraction=1.0
+    )
+
+    data = InputDataset(config.setup().get_dataparser_outputs(split="train"))[0]
+
+    assert data["iid_albedo"][0, 1].tolist() == [0.25, 0.5, 0.75]
+    assert data["iid_valid"][..., 0].tolist() == valid.tolist()
+    assert data["iid_roughness"].shape == data["iid_metallic"].shape == (2, 2, 1)
+    assert float(data["iid_metallic"][1, 1, 0]) == 0.125
+
+
+def test_relative_l1_weighs_a_dark_error_above_an_equal_bright_one():
+    loss = RelativeL1Loss(eps=0.05)
+    dark = loss(torch.tensor([[0.15, 0.15, 0.15]]), torch.tensor([[0.05, 0.05, 0.05]]))
+    bright = loss(torch.tensor([[0.9, 0.9, 0.9]]), torch.tensor([[0.8, 0.8, 0.8]]))
+    assert dark > 5 * bright
+
+
+def test_dark_weight_is_one_at_gamma_zero_and_falls_with_luminance():
+    grey = torch.linspace(0.0, 1.0, 5)[:, None].expand(5, 3)
+    assert torch.equal(dark_pixel_weight(grey, 0.0), torch.ones(5, 1))
+    weight = dark_pixel_weight(grey, 2.0)[:, 0]
+    assert weight[0] == 1.0 and weight[-1] < 1e-6
+    assert (weight[1:] < weight[:-1]).all()
+
+
+def test_albedo_loss_ignores_the_prior_scale_and_invalid_pixels():
+    target = torch.tensor([[0.2, 0.4, 0.6], [0.4, 0.2, 0.1], [0.9, 0.9, 0.9]])
+    pred = target * torch.tensor([0.5, 0.7, 0.9])  # a per-channel light-scale mismatch
+    pred[2] = 0.0  # the last pixel disagrees but is invalid
+    valid = torch.tensor([[1.0], [1.0], [0.0]])
+    assert gain_aligned_l1_loss(pred, target, valid).item() < 1e-6
+    assert gain_aligned_l1_loss(pred, target, torch.zeros(3, 1)).item() == 0.0

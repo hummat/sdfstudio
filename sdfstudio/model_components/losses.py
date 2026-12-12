@@ -38,6 +38,36 @@ LOSSES = {"L1": L1Loss, "MSE": MSELoss, "Huber": HuberLoss}
 EPS = 1.0e-7
 
 
+class RelativeL1Loss(nn.Module):
+    """L1 divided by the detached prediction plus EPS (RawNeRF), so an error on a dark pixel costs more than the
+    same error on a bright one. Called as loss(gt, pred) like the other rgb losses; colours in [0, 1]."""
+
+    def __init__(self, eps: float):
+        super().__init__()
+        self.eps = eps
+
+    def forward(self, gt: TensorType, pred: TensorType) -> TensorType:
+        return (torch.abs(pred - gt) / (pred.detach() + self.eps)).mean()
+
+
+def dark_pixel_weight(rgb: TensorType, gamma: float) -> TensorType:
+    """(1 - Y)^GAMMA per pixel, [N, 1], with Y the Rec. 709 luminance of the sRGB colour RGB [N, 3] in [0, 1]
+    (linearised first). Shifts a prior's weight towards dark pixels, where photometric cues are weak."""
+    linear = torch.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    luminance = linear @ rgb.new_tensor([0.2126, 0.7152, 0.0722])
+    return (1.0 - luminance).clamp_min(0.0)[..., None] ** gamma
+
+
+def gain_aligned_l1_loss(pred: TensorType, target: TensorType, weight: TensorType) -> TensorType:
+    """Weighted L1 between PRED and TARGET [N, C] after scaling each target channel by its detached
+    least-squares gain onto PRED over the weighted pixels, for targets whose absolute scale is unknown.
+    WEIGHT [N, 1]; the loss and its gradient are zero when every weight is zero."""
+    numerator = (weight * pred * target).sum(dim=0)
+    denominator = (weight * target * target).sum(dim=0)
+    gain = (numerator / denominator.clamp_min(EPS)).detach()
+    return (weight * torch.abs(pred - gain * target)).mean()
+
+
 def outer(
     t0_starts: TensorType,
     t0_ends: TensorType,

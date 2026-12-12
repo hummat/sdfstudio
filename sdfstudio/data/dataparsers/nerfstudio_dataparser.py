@@ -48,6 +48,16 @@ def load_normals(image_idx: int, filenames: list[Path], rotations: torch.Tensor)
     return {"normal": normal.half(), "normal_confidence": torch.from_numpy(data["confidence"]).half()[..., None]}
 
 
+def load_iid(image_idx: int, filenames: list[Path]) -> dict:
+    """Intrinsic-image prediction of one image. Each .npz holds `albedo` (H, W, 3; sRGB in [0, 1]) and
+    `roughness`, `metallic`, `valid` (H, W each); valid is 0 off the object and outside the prediction's crop."""
+    data = np.load(filenames[image_idx])
+    iid = {"iid_albedo": torch.from_numpy(data["albedo"]).half()}
+    for key in ("roughness", "metallic", "valid"):
+        iid[f"iid_{key}"] = torch.from_numpy(data[key]).half()[..., None]
+    return iid
+
+
 def load_alpha_mask(image_idx: int, filenames: list[Path]) -> dict:
     """Foreground mask of one RGBA image from its alpha channel, (H, W, 1) in [0, 1], the label of the
     model's fg_mask loss."""
@@ -95,6 +105,7 @@ class Nerfstudio(DataParser):
         image_filenames = []
         mask_filenames = []
         normal_filenames = []
+        iid_filenames = []
         poses = []
         num_skipped_image_filenames = 0
 
@@ -162,6 +173,8 @@ class Nerfstudio(DataParser):
                 mask_filenames.append(mask_fname)
             if "normal_path" in frame:
                 normal_filenames.append(self.config.data / frame["normal_path"])
+            if "iid_path" in frame:
+                iid_filenames.append(self.config.data / frame["iid_path"])
         if num_skipped_image_filenames >= 0:
             CONSOLE.log(f"Skipping {num_skipped_image_filenames} files in dataset split {split}.")
         assert len(image_filenames) != 0, """
@@ -173,6 +186,7 @@ class Nerfstudio(DataParser):
         You should check that mask_path is specified for every frame (or zero frames) in transforms.json.
         """
         assert len(normal_filenames) in (0, len(image_filenames)), "normal_path must be set for every frame or none"
+        assert len(iid_filenames) in (0, len(image_filenames)), "iid_path must be set for every frame or none"
 
         # filter image_filenames and poses based on train/eval split percentage
         num_images = len(image_filenames)
@@ -231,6 +245,7 @@ class Nerfstudio(DataParser):
         mask_filenames = [mask_filenames[i] for i in indices] if len(mask_filenames) > 0 else []
         poses = poses[indices]
         normal_filenames = [normal_filenames[i] for i in indices] if normal_filenames else []
+        iid_filenames = [iid_filenames[i] for i in indices] if iid_filenames else []
 
         # in x,y,z order
         # assumes that the scene is centered at the origin
@@ -303,6 +318,8 @@ class Nerfstudio(DataParser):
                 "func": load_normals,
                 "kwargs": {"filenames": normal_filenames, "rotations": poses[:, :3, :3]},
             }
+        if iid_filenames:
+            additional_inputs["iid"] = {"func": load_iid, "kwargs": {"filenames": iid_filenames}}
         if meta.get("fg_mask_from_alpha", False):
             # The RGBA images' background is black, so without the mask a dark surface is free to vanish.
             additional_inputs["fg_mask"] = {"func": load_alpha_mask, "kwargs": {"filenames": image_filenames}}

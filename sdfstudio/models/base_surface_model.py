@@ -45,9 +45,12 @@ from sdfstudio.model_components.losses import (
     L1Loss,
     MSELoss,
     MultiViewLoss,
+    RelativeL1Loss,
     ScaleAndShiftInvariantLoss,
     SensorDepthLoss,
     compute_scale_and_shift,
+    dark_pixel_weight,
+    gain_aligned_l1_loss,
     monosdf_normal_loss,
     orientation_loss,
 )
@@ -90,6 +93,9 @@ class SurfaceModelConfig(ModelConfig):
     """Foreground mask loss multiplier."""
     mono_normal_loss_mult: float = 0.0
     """Monocular normal consistency loss multiplier."""
+    mono_normal_dark_gamma: float = 0.0
+    """Scales the normal prior's weight by (1 - Y)^gamma, Y the luminance of the ground-truth pixel, so the prior
+    leads on dark surfaces and photometry on bright ones. 0 keeps the plain prior; try 1 to 2."""
     mono_depth_loss_mult: float = 0.0
     """Monocular depth consistency loss multiplier."""
     patch_warp_loss_mult: float = 0.0
@@ -122,8 +128,18 @@ class SurfaceModelConfig(ModelConfig):
     """S3IM repeat time."""
     s3im_patch_height: int = 32
     """S3IM virtual patch height."""
-    rgb_loss_type: Literal["L1", "MSE", "Huber"] = "L1"
-    """Which per-pixel RGB reconstruction loss to use."""
+    rgb_loss_type: Literal["L1", "MSE", "Huber", "RelativeL1"] = "L1"
+    """Which per-pixel RGB reconstruction loss to use. RelativeL1 divides the error by the detached prediction
+    (RawNeRF), giving dark pixels more weight; use it for dark or black surfaces that otherwise get holes."""
+    rgb_relative_eps: float = 0.05
+    """Offset added to the prediction in the RelativeL1 denominator; caps the weight of a black pixel at 1/eps."""
+    iid_albedo_loss_mult: float = 0.0
+    """L1 between the rendered base colour and the scale-aligned IID albedo prior (needs iid_path in the data
+    and a field that outputs "diffuse"). Keeps highlights, shadows and colour casts out of the base colour."""
+    iid_roughness_loss_mult: float = 0.0
+    """L1 between the rendered roughness and the IID roughness prior (needs iid_path and a roughness output)."""
+    iid_metallic_loss_mult: float = 0.0
+    """L1 between the rendered metallic and the IID metallic prior (needs iid_path and a metallic output)."""
     sdf_field: SDFFieldConfig = field(default_factory=SDFFieldConfig)
     """Config for SDF Field"""
     background_model: Literal["grid", "mlp", "none"] = "mlp"
@@ -282,8 +298,10 @@ class SurfaceModel(Model):
         )
 
         # losses
-        rgb_loss_cls = LOSSES.get(self.config.rgb_loss_type, L1Loss)
-        self.rgb_loss = rgb_loss_cls()
+        if self.config.rgb_loss_type == "RelativeL1":
+            self.rgb_loss = RelativeL1Loss(eps=self.config.rgb_relative_eps)
+        else:
+            self.rgb_loss = LOSSES.get(self.config.rgb_loss_type, L1Loss)()
         self.s3im_loss = S3IM(
             s3im_kernel_size=self.config.s3im_kernel_size,
             s3im_stride=self.config.s3im_stride,
@@ -362,6 +380,13 @@ class SurfaceModel(Model):
         # TODO make everything outside the sphere to be 0
         return field_outputs
 
+    def shade_surface(
+        self, rgb: TensorType, field_outputs: dict, weights: TensorType, ray_samples: RaySamples, ray_bundle: RayBundle
+    ) -> TensorType:
+        """Final shading of the rendered foreground colour RGB [N, 3], before the background merge. The base
+        model returns RGB unchanged; subclasses override it, e.g. for occlusion-aware shading."""
+        return rgb
+
     def get_outputs(self, ray_bundle: RayBundle) -> dict:
         samples_and_field_outputs = self.sample_and_forward_field(ray_bundle=ray_bundle)
 
@@ -372,6 +397,7 @@ class SurfaceModel(Model):
         outputs = {}
 
         rgb = self.renderer_rgb(rgb=field_outputs[FieldHeadNames.RGB], weights=weights)
+        rgb = self.shade_surface(rgb, field_outputs, weights, ray_samples, ray_bundle)
         if "diffuse" in field_outputs:
             outputs["diffuse"] = self.renderer_rgb(rgb=field_outputs["diffuse"], weights=weights)
         if "specular" in field_outputs:
@@ -380,6 +406,8 @@ class SurfaceModel(Model):
             outputs["tint"] = self.renderer_rgb(rgb=field_outputs["tint"], weights=weights)
         if "roughness" in field_outputs:
             outputs["roughness"] = self.renderer_normal(semantics=field_outputs["roughness"], weights=weights)
+        if "metallic" in field_outputs:
+            outputs["metallic"] = self.renderer_normal(semantics=field_outputs["metallic"], weights=weights)
         if "specular_scale" in field_outputs:
             outputs["specular_scale"] = self.renderer_normal(semantics=field_outputs["specular_scale"], weights=weights)
         depth = self.renderer_depth(weights=weights, ray_samples=ray_samples)
@@ -519,9 +547,30 @@ class SurfaceModel(Model):
                 weight = batch.get("normal_confidence")
                 if weight is not None:
                     weight = weight.to(self.device).float()
+                if self.config.mono_normal_dark_gamma > 0.0:
+                    dark = dark_pixel_weight(image.float(), self.config.mono_normal_dark_gamma)
+                    weight = dark if weight is None else weight * dark
                 loss_dict["normal_loss"] = (
                     monosdf_normal_loss(normal_pred, normal_gt, weight) * self.config.mono_normal_loss_mult
                 )
+
+            # intrinsic-image priors on the material outputs, only where the prediction is valid
+            if "iid_valid" in batch:
+                iid_valid = batch["iid_valid"].to(self.device).float()
+                if self.config.iid_albedo_loss_mult > 0.0:
+                    # The base colour's scale is tied to the unknown light scale, so match the prior's gain first.
+                    albedo = batch["iid_albedo"].to(self.device).float()
+                    loss_dict["iid_albedo_loss"] = (
+                        gain_aligned_l1_loss(outputs["diffuse"].float(), albedo, iid_valid)
+                        * self.config.iid_albedo_loss_mult
+                    )
+                for name, mult in (
+                    ("roughness", self.config.iid_roughness_loss_mult),
+                    ("metallic", self.config.iid_metallic_loss_mult),
+                ):
+                    if mult > 0.0:
+                        target = batch[f"iid_{name}"].to(self.device).float()
+                        loss_dict[f"iid_{name}_loss"] = (iid_valid * torch.abs(outputs[name] - target)).mean() * mult
 
             # monocular depth loss
             if "depth" in batch and self.config.mono_depth_loss_mult > 0.0:

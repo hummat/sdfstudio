@@ -39,6 +39,14 @@ from sdfstudio.field_components.encodings import (
     TensorVMEncoding,
 )
 from sdfstudio.field_components.field_heads import FieldHeadNames
+from sdfstudio.field_components.pbr import (
+    IRRADIANCE_KAPPA_INV,
+    EnvironmentLight,
+    ggx_kappa_inv,
+    linear_to_srgb,
+    reflect,
+    split_sum_shading,
+)
 from sdfstudio.field_components.spatial_distortions import SpatialDistortion
 from sdfstudio.fields.base_field import Field, FieldConfig
 
@@ -227,7 +235,21 @@ class SDFFieldConfig(FieldConfig):
 
     Predicts a scalar in [0, 1] from geo_features that multiplies the specular
     contribution, allowing the network to control specular intensity spatially.
-    Requires use_diffuse_color=True."""
+    Requires use_diffuse_color=True and excludes use_specular_tint."""
+    color_model: Literal["mlp", "pbr"] = "mlp"
+    """How the field turns geometry features into colour.
+
+    - "mlp": a view-dependent colour MLP, optionally with the Ref-NeRF-style flags above.
+    - "pbr": a metallic-roughness material (base colour, roughness, metallic) lit by one learned environment
+      light with split-sum image-based lighting; conditioned on the appearance embedding when that is enabled.
+      Incompatible with the Ref-NeRF colour flags above. Emits per-sample "diffuse" (base colour, sRGB),
+      "roughness", "metallic" and "specular" (sRGB) next to the shaded RGB.
+    """
+    env_light_hidden_dim: int = 64
+    """Width of the environment light MLP (color_model="pbr")."""
+    env_light_deg_view: int = 4
+    """Number of spherical harmonic degrees 1, 2, 4, ... in the environment light's directional encoding.
+    The highest degree, 2^(deg - 1), bounds the sharpest reflection the light can show."""
     rgb_padding: float = 0.001
     """Padding added to the RGB outputs"""
     off_axis: bool = False
@@ -283,6 +305,24 @@ class SDFField(Field):
             )
         if self.config.learned_specular_scale and not self.config.use_diffuse_color:
             raise ValueError("`learned_specular_scale=True` requires `use_diffuse_color=True`.")
+        if self.config.learned_specular_scale and self.config.use_specular_tint:
+            raise ValueError("`learned_specular_scale=True` and `use_specular_tint=True` both scale the specular term.")
+        if self.config.color_model == "pbr":
+            ref_nerf_flags = (
+                "use_diffuse_color",
+                "use_specular_tint",
+                "use_reflections",
+                "use_n_dot_v",
+                "enable_pred_roughness",
+                "use_roughness_in_color_mlp",
+                "use_fresnel_term",
+                "specular_exclude_geo_features",
+                "use_roughness_gated_specular",
+                "learned_specular_scale",
+            )
+            enabled = [name for name in ref_nerf_flags if getattr(self.config, name)]
+            if enabled:
+                raise ValueError(f"`color_model='pbr'` is incompatible with {enabled}.")
 
         # TODO do we need aabb here?
         self.aabb = Parameter(aabb, requires_grad=False)
@@ -433,7 +473,30 @@ class SDFField(Field):
         if self.config.learned_specular_scale:
             self.specular_scale_pred = nn.Linear(self.config.geo_feat_dim, 1)
 
-        # view dependent color network
+        if self.config.color_model == "pbr":
+            # Base colour (3, linear), roughness (1), metallic (1). The biases start every surface as a grey
+            # (0.25 linear, about 0.54 sRGB), mid-rough, nearly dielectric material.
+            self.material_pred = nn.Linear(self.config.geo_feat_dim, 5)
+            with torch.no_grad():
+                self.material_pred.bias.copy_(torch.tensor([-math.log(3.0)] * 3 + [0.0, -3.0]))
+            condition_dim = self.config.appearance_embedding_dim if self.config.use_appearance_embedding else 0
+            self.env_light = EnvironmentLight(
+                deg_view=self.config.env_light_deg_view,
+                hidden_dim=self.config.env_light_hidden_dim,
+                condition_dim=condition_dim,
+            )
+        else:
+            self._build_color_network()
+
+        self.softplus = nn.Softplus(beta=100)
+        self.relu = nn.ReLU()
+        self.sigmoid = torch.nn.Sigmoid()
+
+        self._cos_anneal_ratio = 1.0
+        self.numerical_gradients_delta = 0.0001
+
+    def _build_color_network(self) -> None:
+        """View-dependent colour MLP of color_model="mlp"."""
         dims = [self.config.hidden_dim_color for _ in range(self.config.num_layers_color)]
         if self.config.use_diffuse_color:
             in_dim = self.direction_encoding.get_out_dim() + self.embedding_appearance.get_out_dim()
@@ -467,13 +530,6 @@ class SDFField(Field):
             if self.config.weight_norm:
                 lin = nn.utils.parametrizations.weight_norm(lin)
             setattr(self, "clin" + str(layer_idx), lin)
-
-        self.softplus = nn.Softplus(beta=100)
-        self.relu = nn.ReLU()
-        self.sigmoid = torch.nn.Sigmoid()
-
-        self._cos_anneal_ratio = 1.0
-        self.numerical_gradients_delta = 0.0001
 
     def set_cos_anneal_ratio(self, anneal: float) -> None:
         """Set the anneal value for the proposal network."""
@@ -636,6 +692,62 @@ class SDFField(Field):
         occupancy = self.sigmoid(-10.0 * sdf)
         return occupancy
 
+    def get_appearance_embedding(self, camera_indices: TensorType, batch_shape: torch.Size) -> TensorType:
+        """Per-image appearance code.
+
+        Training: the image's code, shaped like `camera_indices` (zeros unless `use_appearance_embedding`).
+        Eval: the mean code if `use_average_appearance_embedding`, else zeros, shaped `batch_shape`.
+        """
+        if self.training:
+            embedded = self.embedding_appearance(camera_indices)
+            return embedded if self.config.use_appearance_embedding else torch.zeros_like(embedded)
+        if self.use_average_appearance_embedding:
+            return torch.ones((*batch_shape, 1), device=camera_indices.device) * self.embedding_appearance.mean(dim=0)
+        return torch.zeros((*batch_shape, self.config.appearance_embedding_dim), device=camera_indices.device)
+
+    def get_pbr_outputs(
+        self, directions: TensorType, gradients: TensorType, geo_features: TensorType, camera_indices: TensorType
+    ) -> dict[str, TensorType]:
+        """Shade samples with the metallic-roughness material under the environment light (color_model="pbr").
+
+        Args:
+            directions: ray directions (camera -> point), (N, 3).
+            gradients: SDF gradients, (N, 3).
+            geo_features: geometry features, (..., geo_feat_dim) with N entries.
+            camera_indices: camera index per sample.
+
+        Returns:
+            (N, C) tensors: "rgb" (shaded, sRGB, padded like the MLP colours), "diffuse" (base colour, sRGB),
+            "roughness", "metallic", "specular" (specular radiance, sRGB).
+        """
+        material = self.material_pred(geo_features.view(-1, self.config.geo_feat_dim))
+        base = torch.sigmoid(material[:, :3])
+        roughness = torch.sigmoid(material[:, 3:4])
+        metallic = torch.sigmoid(material[:, 4:5])
+
+        normals = F.normalize(gradients, p=2, dim=-1)
+        view = -directions
+        refdirs = reflect(view, normals)
+        n_dot_v = (normals * view).sum(-1, keepdim=True).clamp(0.0, 1.0)
+        condition = None
+        if self.config.use_appearance_embedding:
+            condition = self.get_appearance_embedding(camera_indices, directions.shape[:-1]).view(
+                -1, self.config.appearance_embedding_dim
+            )
+        specular_light = self.env_light(refdirs, ggx_kappa_inv(roughness), condition)
+        diffuse_light = self.env_light(normals, torch.full_like(roughness, IRRADIANCE_KAPPA_INV), condition)
+        diffuse, specular = split_sum_shading(base, metallic, roughness, n_dot_v, specular_light, diffuse_light)
+
+        rgb = linear_to_srgb(diffuse + specular).clamp(0, 1)
+        rgb = rgb * (1 + 2 * self.config.rgb_padding) - self.config.rgb_padding
+        return {
+            "rgb": rgb,
+            "diffuse": linear_to_srgb(base).clamp(0, 1),
+            "roughness": roughness,
+            "metallic": metallic,
+            "specular": linear_to_srgb(specular).clamp(0, 1),
+        }
+
     def get_colors(self, points, directions, gradients, geo_features, camera_indices):
         """Compute view-dependent colors with Ref-NeRF-inspired BRDF signals.
 
@@ -708,20 +820,7 @@ class SDFField(Field):
             d = self.direction_encoding(directions)
 
         # appearance
-        if self.training:
-            embedded_appearance = self.embedding_appearance(camera_indices)
-            # set it to zero if don't use it
-            if not self.config.use_appearance_embedding:
-                embedded_appearance = torch.zeros_like(embedded_appearance)
-        else:
-            if self.use_average_appearance_embedding:
-                embedded_appearance = torch.ones(
-                    (*directions.shape[:-1], self.config.appearance_embedding_dim), device=directions.device
-                ) * self.embedding_appearance.mean(dim=0)
-            else:
-                embedded_appearance = torch.zeros(
-                    (*directions.shape[:-1], self.config.appearance_embedding_dim), device=directions.device
-                )
+        embedded_appearance = self.get_appearance_embedding(camera_indices, directions.shape[:-1])
         if self.config.use_diffuse_color:
             h = [
                 d,
@@ -765,14 +864,6 @@ class SDFField(Field):
                 h = self.relu(h)
 
         rgb = self.sigmoid(h)
-
-        # Adapted from https://github.com/google-research/multinerf/blob/main/internal/image.py#L48
-        def linear_to_srgb(linear: TensorType, eps: Optional[float] = None) -> TensorType:
-            if eps is None:
-                eps = torch.finfo(linear.dtype).eps
-            srgb0 = (323 / 25) * linear
-            srgb1 = (211 * torch.clamp_min(linear, eps).pow(5 / 12) - 11) / 200
-            return torch.where(linear <= 0.0031308, srgb0, srgb1)
 
         if self.config.use_diffuse_color:
             # Initialize linear diffuse color around 0.25, so that the combined
@@ -856,7 +947,13 @@ class SDFField(Field):
             )[0]
             sampled_sdf = None
 
-        rgb = self.get_colors(inputs, directions_flat, gradients, geo_feature, camera_indices)
+        if self.config.color_model == "pbr":
+            pbr_outputs = self.get_pbr_outputs(directions_flat, gradients, geo_feature, camera_indices)
+            rgb = pbr_outputs.pop("rgb")
+            for name, value in pbr_outputs.items():
+                outputs[name] = value.view(*ray_samples.frustums.directions.shape[:-1], -1)
+        else:
+            rgb = self.get_colors(inputs, directions_flat, gradients, geo_feature, camera_indices)
         if isinstance(rgb, tuple):
             components = list(rgb)
             rgb = components[0]

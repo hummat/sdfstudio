@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import pytest
+import torch
+
+from sdfstudio.field_components.pbr import (
+    cosine_hemisphere_directions,
+    sphere_trace_occlusion,
+    split_sum_shading,
+)
+from sdfstudio.fields.sdf_field import SDFFieldConfig
+
+AABB = torch.tensor([[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]])
+
+
+def _white_furnace(base: float, metallic: float) -> torch.Tensor:
+    """Reflected radiance under a constant white environment over a grid of roughness and view angles."""
+    roughness, n_dot_v = torch.meshgrid(torch.linspace(0, 1, 21), torch.linspace(0, 1, 21), indexing="ij")
+    roughness, n_dot_v = roughness.reshape(-1, 1), n_dot_v.reshape(-1, 1)
+    ones = torch.ones(roughness.shape[0], 3)
+    diffuse, specular = split_sum_shading(
+        ones * base, torch.full_like(roughness, metallic), roughness, n_dot_v, ones, ones
+    )
+    return diffuse + specular
+
+
+def test_split_sum_white_furnace_conserves_energy():
+    assert torch.allclose(_white_furnace(base=1.0, metallic=1.0), torch.ones(1), atol=1e-5)
+    for base in (0.0, 0.5, 1.0):
+        for metallic in (0.0, 0.5):
+            assert _white_furnace(base, metallic).max() <= 1.0 + 1e-6
+
+
+def test_hemisphere_rays_leaving_a_plane_are_visible_and_rays_into_it_occluded():
+    # Ground plane z = 0, solid below; a point just above it with the plane's normal.
+    def plane_sdf(points: torch.Tensor) -> torch.Tensor:
+        return points[:, 2]
+
+    normals = torch.tensor([[0.0, 0.0, 1.0]])
+    directions = cosine_hemisphere_directions(normals, num_directions=8)[0]
+    origins = torch.tensor([[0.1, -0.2, 0.02]]).expand_as(directions)
+    kwargs = {"num_steps": 64, "hit_eps": 1e-3, "min_step": 1e-3, "max_radius": 1.0}
+
+    assert not sphere_trace_occlusion(plane_sdf, origins, directions, **kwargs).any()
+    assert sphere_trace_occlusion(plane_sdf, origins, -directions, **kwargs).all()
+
+
+def test_sphere_blocks_rays_towards_it():
+    def sphere_sdf(points: torch.Tensor) -> torch.Tensor:
+        return points.norm(dim=-1) - 0.5
+
+    origins = torch.tensor([[0.0, 0.0, 0.8], [0.0, 0.0, 0.8]])
+    directions = torch.tensor([[0.0, 0.0, -1.0], [0.0, 0.0, 1.0]])
+    occluded = sphere_trace_occlusion(
+        sphere_sdf, origins, directions, num_steps=32, hit_eps=1e-3, min_step=1e-3, max_radius=1.0
+    )
+    assert occluded.tolist() == [True, False]
+
+
+def test_learned_specular_scale_and_specular_tint_are_exclusive():
+    config = SDFFieldConfig(use_diffuse_color=True, use_specular_tint=True, learned_specular_scale=True)
+    with pytest.raises(ValueError, match="use_specular_tint"):
+        config.setup(aabb=AABB, num_images=1)
+
+
+def test_pbr_field_starts_as_mid_grey():
+    config = SDFFieldConfig(
+        color_model="pbr", num_layers=2, hidden_dim=16, geo_feat_dim=8, num_levels=2, log2_hashmap_size=8
+    )
+    field = config.setup(aabb=AABB, num_images=2)
+    num_samples = 64
+    directions = torch.nn.functional.normalize(torch.randn(num_samples, 3), dim=-1)
+    outputs = field.get_pbr_outputs(
+        directions, -directions, 0.1 * torch.randn(num_samples, 8), torch.zeros(num_samples, dtype=torch.long)
+    )
+    assert ((outputs["rgb"] > 0.45) & (outputs["rgb"] < 0.65)).all()
+    assert (outputs["metallic"] < 0.1).all()
