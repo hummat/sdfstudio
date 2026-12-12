@@ -52,7 +52,9 @@ class TextureMesh:
         unconditionally flip V for OBJ output.
     """
     num_cameras: int = 3
-    """Training cameras averaged per texel for the RGB bake (v2 cpu/gpu only)."""
+    """Training cameras averaged per texel for the RGB bake (v2 cpu/gpu only). Unused for models trained with
+    `--pipeline.model.sdf-field.color-model pbr`: their base colour is the field's diffuse output and their
+    roughness (G) and metallic (B) go into orm.png and the glb's metallicRoughness texture."""
     pad_px: int = 32
     """Number of pixels to dilate charts outward (v2 cpu/gpu/open3d)."""
     num_views: int = 30

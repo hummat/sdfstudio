@@ -594,9 +594,11 @@ def query_nerf_textures(
     RGB is the radiance seen from the training cameras: the cosine-weighted mean over the NUM_CAMERAS cameras
     that face each texel most directly. The colour network only learned the directions the cameras covered;
     an orbit above the object never sees its vertical sides head-on, so the radiance along the surface normal
-    is arbitrary there, often near black. Texels no camera faces keep the radiance along the normal.
-    Normals and material properties (diffuse, specular, roughness, tint) come from that single query along
-    the normal. With NORMAL_FD_STEP the normal comes from a second query along the normal in which the SDF
+    is arbitrary there, often near black. Texels no camera faces, and all texels when NUM_CAMERAS is 0, keep
+    the radiance along the normal.
+    Normals and material properties (diffuse, specular, roughness, tint, metallic) come from that single query
+    along the normal.
+    With NORMAL_FD_STEP the normal comes from a second query along the normal in which the SDF
     gradient is a central difference over that step (field units) instead of the analytic gradient, which
     follows the hash grid's high-frequency bumps; the colour network takes the gradient as input, so the
     colours keep the analytic query.
@@ -614,7 +616,7 @@ def query_nerf_textures(
 
     Returns:
         Dict with texture maps. Always contains "rgb". May also contain
-        "normal", "diffuse", "specular", "roughness", "tint" if available.
+        "normal", "diffuse", "specular", "roughness", "tint", "metallic" if available.
         All tensors are (H, W, 3) or (H, W, 1) depending on channels.
     """
     device = pipeline.device
@@ -649,7 +651,7 @@ def query_nerf_textures(
         rgb = outputs["rgb"].reshape(N, 3).to(device)
         other_outputs = {
             key: outputs[key].reshape(N, -1)
-            for key in ("normal", "diffuse", "specular", "roughness", "tint")
+            for key in ("normal", "diffuse", "specular", "roughness", "tint", "metallic")
             if key in outputs
         }
         if normal_fd_step is not None and "normal" in other_outputs:
@@ -662,18 +664,19 @@ def query_nerf_textures(
             field.config.use_numerical_gradients = analytic
             field.set_numerical_gradients_delta(delta)
 
-        directions, cosines = select_camera_directions(
-            flat_surface_origins, flat_surface_normals, camera_centres.to(device), num_cameras
-        )
-        weights = cosines.clamp_min(0.0)
-        weighted_rgb = torch.zeros_like(rgb)
-        for k in range(directions.shape[1]):
-            CONSOLE.print(f"[cyan]Rendering from the camera ranked {k + 1}/{directions.shape[1]} per texel")
-            weighted_rgb += weights[:, k : k + 1] * render(directions[:, k])["rgb"].reshape(N, 3).to(device)
-        total_weight = weights.sum(dim=1, keepdim=True)
-        seen = total_weight[:, 0] > 0
-        rgb[seen] = weighted_rgb[seen] / total_weight[seen]
-        CONSOLE.print(f"RGB from cameras for {int(seen.sum())}/{N} texels, along the normal for the rest")
+        if num_cameras > 0:
+            directions, cosines = select_camera_directions(
+                flat_surface_origins, flat_surface_normals, camera_centres.to(device), num_cameras
+            )
+            weights = cosines.clamp_min(0.0)
+            weighted_rgb = torch.zeros_like(rgb)
+            for k in range(directions.shape[1]):
+                CONSOLE.print(f"[cyan]Rendering from the camera ranked {k + 1}/{directions.shape[1]} per texel")
+                weighted_rgb += weights[:, k : k + 1] * render(directions[:, k])["rgb"].reshape(N, 3).to(device)
+            total_weight = weights.sum(dim=1, keepdim=True)
+            seen = total_weight[:, 0] > 0
+            rgb[seen] = weighted_rgb[seen] / total_weight[seen]
+            CONSOLE.print(f"RGB from cameras for {int(seen.sum())}/{N} texels, along the normal for the rest")
 
     result = {"rgb": torch.zeros(H, W, 3, device=device)}
     result["rgb"][valid_mask] = rgb
@@ -711,6 +714,8 @@ def write_textured_mesh_fast(
 
             Convention for glTF metal-rough workflows:
             - Occlusion (R), Roughness (G), Metallic (B)
+            The factors are 1 so the texture values apply as stored; models without a metallic output
+            write B = 0 (dielectric).
         output_dir: Output directory
         mesh_name: Base name for output files
         flip_v: Whether to flip V when exporting OBJ/GLB.
@@ -821,9 +826,9 @@ def write_textured_mesh_fast(
                 # available, exporters typically set occlusion=1 everywhere.
                 if hasattr(material, "occlusionTexture"):
                     material.occlusionTexture = orm_pil
-                # Dielectric default factors (texture dominates if present).
+                # The texture carries metallic (B) and roughness (G); unit factors apply them as stored.
                 if hasattr(material, "metallicFactor"):
-                    material.metallicFactor = 0.0
+                    material.metallicFactor = 1.0
                 if hasattr(material, "roughnessFactor"):
                     material.roughnessFactor = 1.0
         except Exception:  # pylint: disable=broad-exception-caught
@@ -876,7 +881,8 @@ def export_textured_mesh_v2(
         pipeline: Trained NeRF/SDF pipeline
         output_dir: Output directory
         texture_size: Texture resolution
-        num_cameras: Training cameras averaged per texel for RGB
+        num_cameras: Training cameras averaged per texel for RGB; unused for `color_model == "pbr"` fields,
+            whose base colour is the field's "diffuse" output, so their rgb.png is the shaded colour along the normal.
         use_gpu_rasterization: Whether to use GPU rasterization
         pad_px: Number of pixels to dilate charts outward to avoid seam bleeding
         camera_index: Camera index used for appearance embeddings, if the model uses them.
@@ -916,6 +922,11 @@ def export_textured_mesh_v2(
     edge_lengths = torch.norm(face_verts[:, 1] - face_verts[:, 0], dim=-1)
     ray_length = 2.0 * edge_lengths.mean().item()
     CONSOLE.print(f"Ray length: {ray_length:.4f}")
+    # A PBR colour head separates base colour from lighting; the camera-direction RGB bake would only feed the
+    # rgb.png debug map, so skip its extra renders.
+    if getattr(pipeline.model.field.config, "color_model", "mlp") == "pbr":
+        CONSOLE.print("PBR colour model: base colour from the field's diffuse output, metallic into ORM blue")
+        num_cameras = 0
     if normal_fd_step is not None:
         normal_fd_step *= torch.linalg.norm(vertices.max(dim=0).values - vertices.min(dim=0).values).item()
 
@@ -1035,12 +1046,14 @@ def export_textured_mesh_v2(
     # ORM texture for glTF metal-rough workflows (Occlusion=R, Roughness=G, Metallic=B).
     orm_img = None
     if "roughness" in textures:
-        roughness = textures["roughness"].detach().cpu().numpy()
-        if roughness.ndim == 3 and roughness.shape[-1] == 1:
-            roughness = roughness[..., 0]
-        roughness = np.clip(roughness, 0.0, 1.0)
+        roughness = textures["roughness"].detach().cpu().numpy()[..., 0].clip(0.0, 1.0)
         occlusion = np.ones_like(roughness, dtype=np.float32)
-        metallic = np.zeros_like(roughness, dtype=np.float32)
+        if "metallic" in textures:
+            metallic = textures["metallic"].detach().cpu().numpy()[..., 0].clip(0.0, 1.0)
+            media.write_image(str(output_dir / "metallic.png"), metallic)
+            saved_textures.append(output_dir / "metallic.png")
+        else:
+            metallic = np.zeros_like(roughness, dtype=np.float32)
         orm_img = np.stack([occlusion, roughness, metallic], axis=-1)
         media.write_image(str(output_dir / "orm.png"), orm_img)
         saved_textures.append(output_dir / "orm.png")
