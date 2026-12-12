@@ -514,10 +514,13 @@ class SurfaceModel(Model):
 
             # monocular normal loss
             if "normal" in batch and self.config.mono_normal_loss_mult > 0.0:
-                normal_gt = batch["normal"].to(self.device)
+                normal_gt = batch["normal"].to(self.device).float()
                 normal_pred = outputs["normal"]
+                weight = batch.get("normal_confidence")
+                if weight is not None:
+                    weight = weight.to(self.device).float()
                 loss_dict["normal_loss"] = (
-                    monosdf_normal_loss(normal_pred, normal_gt) * self.config.mono_normal_loss_mult
+                    monosdf_normal_loss(normal_pred, normal_gt, weight) * self.config.mono_normal_loss_mult
                 )
 
             # monocular depth loss
@@ -634,7 +637,7 @@ class SurfaceModel(Model):
             combined_depth = torch.cat([depth], dim=1)
 
         if "normal" in batch:
-            normal_gt = (batch["normal"].to(self.device) + 1.0) / 2.0
+            normal_gt = (batch["normal"].to(self.device).float() + 1.0) / 2.0
             combined_normal = torch.cat([normal_gt, normal], dim=1)
         else:
             combined_normal = torch.cat([normal], dim=1)

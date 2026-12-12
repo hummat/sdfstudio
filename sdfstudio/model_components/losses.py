@@ -281,18 +281,20 @@ def pred_normal_loss(
     return (weights[..., 0] * (1.0 - torch.sum(normals * pred_normals, dim=-1))).sum(dim=-1)
 
 
-def monosdf_normal_loss(normal_pred: torch.Tensor, normal_gt: torch.Tensor):
+def monosdf_normal_loss(normal_pred: torch.Tensor, normal_gt: torch.Tensor, weight: torch.Tensor | None = None):
     """normal consistency loss as monosdf
 
     Args:
         normal_pred (torch.Tensor): volume rendered normal
         normal_gt (torch.Tensor): monocular normal
+        weight (torch.Tensor): optional per-ray weight [N, 1], e.g. the prior's confidence (0 off the object)
     """
     normal_gt = torch.nn.functional.normalize(normal_gt, p=2, dim=-1)
     normal_pred = torch.nn.functional.normalize(normal_pred, p=2, dim=-1)
-    l1 = torch.abs(normal_pred - normal_gt).sum(dim=-1).mean()
-    cos = (1.0 - torch.sum(normal_pred * normal_gt, dim=-1)).mean()
-    return l1 + cos
+    loss = torch.abs(normal_pred - normal_gt).sum(dim=-1) + (1.0 - torch.sum(normal_pred * normal_gt, dim=-1))
+    if weight is not None:
+        loss = loss * weight[..., 0]
+    return loss.mean()
 
 
 # copy from MiDaS

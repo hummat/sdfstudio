@@ -152,3 +152,9 @@ Next, you can extract monocular depth and normal cues if you like to use those d
 python scripts/datasets/extract_monocular_cues.py --task normal --img_path data/custom/scannet_scene0050_00/ --output_path data/custom/scannet_scene0050_00 --omnidata_path YOUR_OMNIDATA_PATH --pretrained_models PRETRAINED_MODELS
 python scripts/datasets/extract_monocular_cues.py --task depth --img_path data/custom/scannet_scene0050_00/ --output_path data/custom/scannet_scene0050_00 --omnidata_path YOUR_OMNIDATA_PATH --pretrained_models PRETRAINED_MODELS
 ```
+
+For nerfstudio-format data whose images are RGBA with the object mask in alpha, `scripts/datasets/marigold_priors.py` predicts Marigold normals per image, with a confidence that is 0 off the object, and sets each frame's `normal_path`. The nerfstudio dataparser loads them, and `--pipeline.model.mono-normal-loss-mult` weights the normal loss by that confidence. Setting `"fg_mask_from_alpha": true` at the top level of transforms.json makes the alpha channel the label of `--pipeline.model.fg-mask-loss-mult`.
+
+```bash
+uv run scripts/datasets/marigold_priors.py normals data/my-object
+```

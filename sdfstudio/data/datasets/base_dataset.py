@@ -91,6 +91,24 @@ class InputDataset(Dataset):
             image = image[:, :, :3]
         return image
 
+    def get_additional_inputs(self, image_idx: int, size: tuple[int, int]) -> dict:
+        """The dataparser's additional inputs of one image. Per-pixel ones, (H, W, C) tensors at the
+        files' resolution, are resized bilinearly to the rescaled image's SIZE (H, W)."""
+        data = {}
+        for _, data_func_dict in self._dataparser_outputs.additional_inputs.items():
+            assert "func" in data_func_dict, "Missing function to process data: specify `func` in `additional_inputs`"
+            func = data_func_dict["func"]
+            assert "kwargs" in data_func_dict, "No data to process: specify `kwargs` in `additional_inputs`"
+            data.update(func(image_idx, **data_func_dict["kwargs"]))
+        if self.scale_factor != 1.0:
+            for key, value in data.items():
+                if torch.is_tensor(value) and value.ndim == 3 and tuple(value.shape[:2]) != size:
+                    resized = torch.nn.functional.interpolate(
+                        value.permute(2, 0, 1)[None].float(), size=size, mode="bilinear", align_corners=False
+                    )
+                    data[key] = resized[0].permute(1, 2, 0).to(value.dtype)
+        return data
+
     def get_data(self, image_idx: int) -> dict:
         """Returns the ImageDataset data as a dictionary.
 
@@ -105,11 +123,7 @@ class InputDataset(Dataset):
 
         data = {"image_idx": image_idx}
         data["image"] = image
-        for _, data_func_dict in self._dataparser_outputs.additional_inputs.items():
-            assert "func" in data_func_dict, "Missing function to process data: specify `func` in `additional_inputs`"
-            func = data_func_dict["func"]
-            assert "kwargs" in data_func_dict, "No data to process: specify `kwargs` in `additional_inputs`"
-            data.update(func(image_idx, **data_func_dict["kwargs"]))
+        data.update(self.get_additional_inputs(image_idx, tuple(image.shape[:2])))
         if self.has_masks:
             mask_filepath = self._dataparser_outputs.mask_filenames[image_idx]
             data["mask"] = get_image_mask_tensor_from_path(filepath=mask_filepath, scale_factor=self.scale_factor)
@@ -180,11 +194,7 @@ class GeneralizedDataset(InputDataset):
         image = self.get_image(image_idx)
         data = {"image_idx": image_idx}
         data["image"] = BasicImages([image])
-        for _, data_func_dict in self._dataparser_outputs.additional_inputs.items():
-            assert "func" in data_func_dict, "Missing function to process data: specify `func` in `additional_inputs`"
-            func = data_func_dict["func"]
-            assert "kwargs" in data_func_dict, "No data to process: specify `kwargs` in `additional_inputs`"
-            data.update(func(image_idx, **data_func_dict["kwargs"]))
+        data.update(self.get_additional_inputs(image_idx, tuple(image.shape[:2])))
         if self.has_masks:
             mask_filepath = self._dataparser_outputs.mask_filenames[image_idx]
             data["mask"] = BasicImages([get_image_mask_tensor_from_path(filepath=mask_filepath)])

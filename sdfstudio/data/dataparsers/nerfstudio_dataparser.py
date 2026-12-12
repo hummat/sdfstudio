@@ -40,6 +40,21 @@ CONSOLE = Console(width=120)
 MAX_AUTO_RESOLUTION = 1600
 
 
+def load_normals(image_idx: int, filenames: list[Path], rotations: torch.Tensor) -> dict:
+    """Monocular normals of one image, rotated into the world frame. Each .npz holds `normal` (H, W, 3) in
+    the camera frame (x right, y up, z towards the camera) and `confidence` (H, W), 0 off the object."""
+    data = np.load(filenames[image_idx])
+    normal = torch.from_numpy(data["normal"]).float() @ rotations[image_idx].T
+    return {"normal": normal.half(), "normal_confidence": torch.from_numpy(data["confidence"]).half()[..., None]}
+
+
+def load_alpha_mask(image_idx: int, filenames: list[Path]) -> dict:
+    """Foreground mask of one RGBA image from its alpha channel, (H, W, 1) in [0, 1], the label of the
+    model's fg_mask loss."""
+    alpha = np.asarray(Image.open(filenames[image_idx]).getchannel("A"), dtype=np.float32) / 255.0
+    return {"fg_mask": torch.from_numpy(alpha).half()[..., None]}
+
+
 @dataclass
 class NerfstudioDataParserConfig(DataParserConfig):
     """Nerfstudio dataset config"""
@@ -79,6 +94,7 @@ class Nerfstudio(DataParser):
         meta = load_from_json(self.config.data / "transforms.json")
         image_filenames = []
         mask_filenames = []
+        normal_filenames = []
         poses = []
         num_skipped_image_filenames = 0
 
@@ -144,6 +160,8 @@ class Nerfstudio(DataParser):
                 mask_filepath = PurePath(frame["mask_path"])
                 mask_fname = self._get_fname(mask_filepath, downsample_folder_prefix="masks_")
                 mask_filenames.append(mask_fname)
+            if "normal_path" in frame:
+                normal_filenames.append(self.config.data / frame["normal_path"])
         if num_skipped_image_filenames >= 0:
             CONSOLE.log(f"Skipping {num_skipped_image_filenames} files in dataset split {split}.")
         assert len(image_filenames) != 0, """
@@ -154,6 +172,7 @@ class Nerfstudio(DataParser):
         Different number of image and mask filenames.
         You should check that mask_path is specified for every frame (or zero frames) in transforms.json.
         """
+        assert len(normal_filenames) in (0, len(image_filenames)), "normal_path must be set for every frame or none"
 
         # filter image_filenames and poses based on train/eval split percentage
         num_images = len(image_filenames)
@@ -211,6 +230,7 @@ class Nerfstudio(DataParser):
         image_filenames = [image_filenames[i] for i in indices]
         mask_filenames = [mask_filenames[i] for i in indices] if len(mask_filenames) > 0 else []
         poses = poses[indices]
+        normal_filenames = [normal_filenames[i] for i in indices] if normal_filenames else []
 
         # in x,y,z order
         # assumes that the scene is centered at the origin
@@ -277,11 +297,21 @@ class Nerfstudio(DataParser):
             applied_scale = float(meta["applied_scale"])
             scale_factor *= applied_scale
 
+        additional_inputs = {}
+        if normal_filenames:
+            additional_inputs["normals"] = {
+                "func": load_normals,
+                "kwargs": {"filenames": normal_filenames, "rotations": poses[:, :3, :3]},
+            }
+        if meta.get("fg_mask_from_alpha", False):
+            # The RGBA images' background is black, so without the mask a dark surface is free to vanish.
+            additional_inputs["fg_mask"] = {"func": load_alpha_mask, "kwargs": {"filenames": image_filenames}}
         dataparser_outputs = DataparserOutputs(
             image_filenames=image_filenames,
             cameras=cameras,
             scene_box=scene_box,
             mask_filenames=mask_filenames if len(mask_filenames) > 0 else None,
+            additional_inputs=additional_inputs,
             metadata={
                 "transform": transform_matrix,
                 "scale_factor": scale_factor,
