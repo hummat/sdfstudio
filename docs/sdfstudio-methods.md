@@ -239,6 +239,9 @@ All flags are set via `--pipeline.model.sdf-field.<flag-name>`.
 | `specular-exclude-geo-features` | False | Removes geometry features from specular MLP input. Forces specular to be purely view-dependent; all spatial color goes through diffuse. |
 | `use-roughness-gated-specular` | False | Multiplies specular by (1 - roughness). Rough surfaces get less specular contribution. Requires `enable-pred-roughness` and `use-diffuse-color`. |
 | `learned-specular-scale` | False | Learns per-point specular intensity instead of fixed 0.5. Requires `use-diffuse-color`. |
+| `color-model` | "mlp" | "pbr" replaces the colour MLP and the flags above with a metallic-roughness material (base colour, roughness, metallic) lit by one learned environment light (split-sum image-based lighting). Texture export then writes the base colour, and roughness and metallic into the ORM map. |
+
+With `color-model pbr`, two model options (`--pipeline.model.<flag-name>`, neus-facto) keep lighting out of the base colour. `pbr-ndf-specular-loss-mult` is the PBR-NeRF specular loss (Wu et al., CVPR 2025); with this shading it reduces to a penalty on the diffuse lobe, and the paper's settings correspond to about 6e-4 (synthetic) and 1.2e-5 (DTU). `pbr-occlusion` re-shades each ray's surface point NeRO-style: the SDF is sphere traced along the reflection and a few hemisphere directions, and occluded fractions take light from an indirect-light MLP, so cavities and self-shadowing need no darker base colour.
 
 #### Recommended Configurations (Copy/Paste)
 
@@ -374,6 +377,8 @@ subsections below provide more detailed explanations and example commands.
 
 We use the L1 loss for the RGB loss to supervise the volume rendered color at each ray. This is the default for all models.
 
+For dark or black surfaces that come out with holes, `--pipeline.model.rgb-loss-type RelativeL1` divides each error by the detached prediction plus `rgb-relative-eps` (RawNeRF), so dark pixels weigh more.
+
 ## Mask Loss
 
 The (optional) mask loss can be helpful to separate the foreground object from the background. However, it requires additional masks as inputs. For example, in NeuralReconW, a segmentation network can be used to predict the sky region and the sky segmentation can be used as a label for the mask loss. The mask loss is used by default if masks are provided in the dataset. You can change the weight for the mask loss via:
@@ -450,6 +455,12 @@ The monocular normal consistency loss is proposed in MonoSDF and uses normals pr
 ```
 --pipeline.model.mono-normal-loss-mult 0.05
 ```
+
+`--pipeline.model.mono-normal-dark-gamma` (try 1 to 2) scales the prior's weight by (1 - Y)^gamma, with Y the luminance of the pixel, so the prior leads on dark surfaces and photometry on bright ones.
+
+## Intrinsic-Image Priors
+
+With `iid_path` in the frames (`scripts/datasets/marigold_priors.py iid`), the nerfstudio dataparser loads Marigold-IID albedo, roughness and metallic maps. `--pipeline.model.iid-albedo-loss-mult` pulls the rendered base colour (the field's `diffuse` output) towards the albedo after matching its per-channel gain, since the base colour's scale is tied to the unknown light; `iid-roughness-loss-mult` and `iid-metallic-loss-mult` pull the rendered roughness and metallic towards theirs. Each is an L1 over the pixels the prior marks valid.
 
 ## Multi-view Photometric Consistency
 
