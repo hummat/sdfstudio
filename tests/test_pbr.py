@@ -4,6 +4,8 @@ import pytest
 import torch
 
 from sdfstudio.field_components.pbr import (
+    IRRADIANCE_KAPPA_INV,
+    IntegratedDirEncoding,
     cosine_hemisphere_directions,
     sphere_trace_occlusion,
     split_sum_shading,
@@ -55,6 +57,18 @@ def test_sphere_blocks_rays_towards_it():
         sphere_sdf, origins, directions, num_steps=32, hit_eps=1e-3, min_step=1e-3, max_radius=1.0
     )
     assert occluded.tolist() == [True, False]
+
+
+def test_degree_16_encoding_survives_float16_autocast():
+    """Regression: degree 16's Legendre coefficients (up to 9e4) overflow float16, so under mixed precision
+    every feature of env_light_deg_view=5 was inf or NaN from the first step."""
+    ide = IntegratedDirEncoding(deg_view=5)
+    directions = torch.nn.functional.normalize(torch.randn(256, 3), dim=-1)
+    kappa_inv = torch.full((256, 1), IRRADIANCE_KAPPA_INV)
+    reference = ide(directions, kappa_inv)
+    with torch.autocast("cpu", dtype=torch.float16):
+        features = ide(directions, kappa_inv)
+    assert torch.allclose(features.float(), reference, atol=1e-5)
 
 
 def test_learned_specular_scale_and_specular_tint_are_exclusive():

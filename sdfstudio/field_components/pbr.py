@@ -79,21 +79,24 @@ class IntegratedDirEncoding(nn.Module):
         return 2 * len(self.ms)
 
     def forward(self, directions: TensorType, kappa_inv: TensorType) -> TensorType:
-        """directions (..., 3) unit, kappa_inv (..., 1) -> (..., out_dim)."""
-        x, y, z = directions[..., 0:1], directions[..., 1:2], directions[..., 2:3]
-        z_powers = [torch.ones_like(z)]
-        for _ in range(self.mat.shape[0] - 1):
-            z_powers.append(z_powers[-1] * z)
-        legendre = torch.cat(z_powers, dim=-1) @ self.mat
-        # (x + iy)^m by repeated complex multiplication, kept in real arithmetic.
-        real, imag = [torch.ones_like(x)], [torch.zeros_like(x)]
-        for _ in range(max(self.ms)):
-            real, imag = real + [real[-1] * x - imag[-1] * y], imag + [real[-1] * y + imag[-1] * x]
-        attenuation = torch.exp(-self.sigma * kappa_inv)
-        scale = legendre * attenuation
-        real_part = torch.cat([real[m] for m in self.ms], dim=-1) * scale
-        imag_part = torch.cat([imag[m] for m in self.ms], dim=-1) * scale
-        return torch.cat([real_part, imag_part], dim=-1)
+        """directions (..., 3) unit, kappa_inv (..., 1) -> (..., out_dim), in float32 even under autocast: the
+        Legendre coefficients of degree 16 reach 9e4, past float16's range."""
+        with torch.autocast(device_type=directions.device.type, enabled=False):
+            directions, kappa_inv = directions.float(), kappa_inv.float()
+            x, y, z = directions[..., 0:1], directions[..., 1:2], directions[..., 2:3]
+            z_powers = [torch.ones_like(z)]
+            for _ in range(self.mat.shape[0] - 1):
+                z_powers.append(z_powers[-1] * z)
+            legendre = torch.cat(z_powers, dim=-1) @ self.mat
+            # (x + iy)^m by repeated complex multiplication, kept in real arithmetic.
+            real, imag = [torch.ones_like(x)], [torch.zeros_like(x)]
+            for _ in range(max(self.ms)):
+                real, imag = real + [real[-1] * x - imag[-1] * y], imag + [real[-1] * y + imag[-1] * x]
+            attenuation = torch.exp(-self.sigma * kappa_inv)
+            scale = legendre * attenuation
+            real_part = torch.cat([real[m] for m in self.ms], dim=-1) * scale
+            imag_part = torch.cat([imag[m] for m in self.ms], dim=-1) * scale
+            return torch.cat([real_part, imag_part], dim=-1)
 
 
 def _radiance_mlp(in_dim: int, hidden_dim: int, num_layers: int, init_radiance: float) -> nn.Sequential:
