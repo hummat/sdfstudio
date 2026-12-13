@@ -250,6 +250,8 @@ class SDFFieldConfig(FieldConfig):
     env_light_deg_view: int = 4
     """Number of spherical harmonic degrees 1, 2, 4, ... in the environment light's directional encoding.
     The highest degree, 2^(deg - 1), bounds the sharpest reflection the light can show."""
+    pbr_roughness_init: float = 0.5
+    """Roughness every surface starts from (color_model="pbr"), in (0, 1)."""
     rgb_padding: float = 0.001
     """Padding added to the RGB outputs"""
     off_axis: bool = False
@@ -475,10 +477,11 @@ class SDFField(Field):
 
         if self.config.color_model == "pbr":
             # Base colour (3, linear), roughness (1), metallic (1). The biases start every surface as a grey
-            # (0.25 linear, about 0.54 sRGB), mid-rough, nearly dielectric material.
+            # (0.25 linear, about 0.54 sRGB), nearly dielectric material of roughness `pbr_roughness_init`.
             self.material_pred = nn.Linear(self.config.geo_feat_dim, 5)
+            r = self.config.pbr_roughness_init
             with torch.no_grad():
-                self.material_pred.bias.copy_(torch.tensor([-math.log(3.0)] * 3 + [0.0, -3.0]))
+                self.material_pred.bias.copy_(torch.tensor([-math.log(3.0)] * 3 + [math.log(r / (1 - r)), -3.0]))
             condition_dim = self.config.appearance_embedding_dim if self.config.use_appearance_embedding else 0
             self.env_light = EnvironmentLight(
                 deg_view=self.config.env_light_deg_view,
