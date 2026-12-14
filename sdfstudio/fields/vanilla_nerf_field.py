@@ -16,6 +16,7 @@ from __future__ import annotations
 
 """Classic NeRF field"""
 
+import functools
 from typing import Optional
 
 import torch
@@ -33,6 +34,17 @@ from sdfstudio.field_components.field_heads import (
 from sdfstudio.field_components.mlp import MLP
 from sdfstudio.field_components.spatial_distortions import SpatialDistortion
 from sdfstudio.fields.base_field import Field
+
+
+def _bfloat16_under_autocast(fn):
+    """Runs fn under bfloat16 autocast where the caller runs CUDA autocast, unchanged otherwise."""
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=torch.is_autocast_enabled("cuda")):
+            return fn(*args, **kwargs)
+
+    return wrapper
 
 
 class NeRFField(Field):
@@ -89,6 +101,12 @@ class NeRFField(Field):
         for field_head in self.field_heads:
             field_head.set_in_dim(self.mlp_head.get_out_dim())  # type: ignore
 
+    # bfloat16 instead of float16 under autocast: the ReLU features of this unbounded MLP outgrow float16
+    # during long runs (c3po's background field), and one inf feature under a saturated RGB head gives its
+    # weight a NaN gradient (inf * 0) on every step. The grad scaler then halves its scale until 1/scale
+    # overflows, and the unscale turns every zero gradient into NaN. bfloat16 has float32's range at
+    # float16's speed; full float32 cost 17% more time per step.
+    @_bfloat16_under_autocast
     def get_density(self, ray_samples: RaySamples):
         if self.use_integrated_encoding:
             gaussian_samples = ray_samples.frustums.get_gaussian_blob()
@@ -104,6 +122,7 @@ class NeRFField(Field):
         density = self.field_output_density(base_mlp_out)
         return density, base_mlp_out
 
+    @_bfloat16_under_autocast
     def get_outputs(
         self, ray_samples: RaySamples, density_embedding: Optional[TensorType] = None
     ) -> dict[FieldHeadNames, TensorType]:
