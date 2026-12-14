@@ -144,7 +144,10 @@ class Optimizers:
             grad_scaler: GradScaler to use
         """
         for _, optimizer in self.optimizers.items():
-            grad_scaler.step(optimizer)
+            # An optimizer without gradients (background_model "none" keeps a frozen dummy group) records no
+            # inf checks, and GradScaler.step asserts on it.
+            if any(p.grad is not None for group in optimizer.param_groups for p in group["params"]):
+                grad_scaler.step(optimizer)
 
     def optimizer_step_all(self):
         """Run step for all optimizers."""
