@@ -25,7 +25,6 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 import torch
-import torch.nn.functional as F
 from torch import Tensor as TensorType
 from torch.nn import Parameter
 from torchmetrics.functional.image import structural_similarity_index_measure
@@ -348,6 +347,9 @@ class SurfaceModel(Model):
         field_outputs_bg = self.field_background(ray_samples)
         field_outputs_bg[FieldHeadNames.ALPHA] = ray_samples.get_alphas(field_outputs_bg[FieldHeadNames.DENSITY])
 
+        # the SDF's own alphas inside the sphere: the foreground mask supervises the object, not the
+        # background field behind or in front of it (get_outputs' fg_accumulation)
+        field_outputs["alpha_fg"] = field_outputs[FieldHeadNames.ALPHA] * inside_sphere_mask
         field_outputs[FieldHeadNames.ALPHA] = (
             field_outputs[FieldHeadNames.ALPHA] * inside_sphere_mask
             + (1.0 - inside_sphere_mask) * field_outputs_bg[FieldHeadNames.ALPHA]
@@ -390,6 +392,13 @@ class SurfaceModel(Model):
 
         normal = self.renderer_normal(semantics=field_outputs[FieldHeadNames.NORMAL], weights=weights)
         accumulation = self.renderer_accumulation(weights=weights)
+        # opacity of the object alone: with a background model merged into the same samples (neus-facto,
+        # bakedsdf), WEIGHTS also hold the background field's opacity, which could satisfy the mask
+        if "alpha_fg" in field_outputs:
+            fg_weights = ray_samples.get_weights_from_alphas(field_outputs["alpha_fg"])
+            fg_accumulation = self.renderer_accumulation(weights=fg_weights)
+        else:
+            fg_accumulation = accumulation
 
         # TODO add a flat to control how the background model are combined with foreground sdf field
         # background model
@@ -414,6 +423,7 @@ class SurfaceModel(Model):
             {
                 "rgb": rgb,
                 "accumulation": accumulation,
+                "fg_accumulation": fg_accumulation,
                 "depth": depth,
                 "normal": normal,
                 "weights": weights,
@@ -495,10 +505,12 @@ class SurfaceModel(Model):
             # foreground mask loss
             if "fg_mask" in batch and self.config.fg_mask_loss_mult > 0.0:
                 fg_label = batch["fg_mask"].float().to(self.device)
-                weights_sum = outputs["weights"].sum(dim=1).clip(1e-3, 1.0 - 1e-3)
-                loss_dict["fg_mask_loss"] = (
-                    F.binary_cross_entropy(weights_sum, fg_label) * self.config.fg_mask_loss_mult
-                )
+                # models with their own get_outputs (neus-acc) render the object alone into WEIGHTS
+                acc = outputs["fg_accumulation"] if "fg_accumulation" in outputs else outputs["weights"].sum(dim=1)
+                weights_sum = acc.float().clip(1e-3, 1.0 - 1e-3)
+                # Binary cross-entropy written out: F.binary_cross_entropy refuses to run under autocast.
+                bce = -(fg_label * weights_sum.log() + (1.0 - fg_label) * (1.0 - weights_sum).log()).mean()
+                loss_dict["fg_mask_loss"] = bce * self.config.fg_mask_loss_mult
 
             # monocular normal loss
             if "normal" in batch and self.config.mono_normal_loss_mult > 0.0:
