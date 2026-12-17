@@ -31,6 +31,13 @@ This fork ([hummat/sdfstudio](https://github.com/hummat/sdfstudio)) includes sig
 - ✅ High-res foreground mask support
 - ✅ Default `auto_scale_poses` and `auto_orient` to False
 - ✅ Crop factor pixel rounding fix
+- ✅ Foreground mask loss on the object's opacity alone, so a background model cannot satisfy it
+- ✅ Mixed precision with and without a background model (bfloat16 background field)
+
+**Training Additions:**
+- ✅ **PBR colour model** (`--pipeline.model.sdf-field.color-model pbr`): base colour, roughness and metallic
+  under a learned environment light, with optional ray-traced occlusion (`--pipeline.model.pbr-occlusion`)
+- ✅ Monocular normal priors and alpha-channel masks for nerfstudio data
 
 **Texture Export Improvements:**
 - ✅ **PBR texture export**: Roughness, metallic, ORM maps for glTF/Blender workflows
@@ -39,6 +46,7 @@ This fork ([hummat/sdfstudio](https://github.com/hummat/sdfstudio)) includes sig
 - ✅ **GPU rasterization** with multi-direction sampling (v2 pipeline)
 - ✅ **Seam padding** to prevent texture bleeding
 - ✅ Average appearance embedding option for consistent exports
+- ✅ Normal maps baked from finite differences of the SDF (`--normal-fd-step`), without the ripple of autodiff normals
 
 **CI/CD:**
 - ✅ GitHub Actions with uv-based workflows
@@ -50,7 +58,6 @@ This fork ([hummat/sdfstudio](https://github.com/hummat/sdfstudio)) includes sig
 - ✅ Updated method documentation with arXiv links
 
 **Planned (see [Issues](https://github.com/hummat/sdfstudio/issues)):**
-- 🔲 BRDF/PBR integration into training pipeline ([#10](https://github.com/hummat/sdfstudio/issues/10))
 - 🔲 Beta annealing for base surface model ([#11](https://github.com/hummat/sdfstudio/issues/11))
 - 🔲 "Focus" centering method for object-centric datasets ([#12](https://github.com/hummat/sdfstudio/issues/12))
 - 🔲 Depth/normal prior support for BakedSDF ([#13](https://github.com/hummat/sdfstudio/issues/13))
