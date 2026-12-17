@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sdfstudio"
-version = "0.11.2"
+version = "0.11.3"
 description = "All-in-one repository for state-of-the-art neural surface reconstruction"
 readme = "README.md"
 license = { text = "Apache 2.0" }
@@ -24,7 +24,8 @@ dependencies = [
     "imageio",
     #"ipywidgets",
     #"jupyterlab",
-    #"matplotlib==3.10.0",
+    # sdfstudio.utils.colormaps uses the matplotlib.colormaps registry (added in 3.5).
+    "matplotlib>=3.5",
     "mediapy",
     #"msgpack",
     #"msgpack_numpy",
@@ -282,6 +283,18 @@ conflicts = [
 
 # These packages require --no-build-isolation (they need torch during build)
 no-build-isolation-package = ["tinycudann", "nvdiffrast"]
+
+# Static metadata for the no-build-isolation packages, so locking and lock checks do not have to
+# build them (that needs torch and a CUDA toolkit in the locking environment).
+[[tool.uv.dependency-metadata]]
+name = "tinycudann"
+version = "2.0"
+requires-dist = []
+
+[[tool.uv.dependency-metadata]]
+name = "nvdiffrast"
+version = "0.4.0"
+requires-dist = ["numpy"]
 
 [tool.uv.sources]
 torch = [
