@@ -18,6 +18,8 @@ Implementation of mip-NeRF.
 
 from __future__ import annotations
 
+from typing import Any
+
 import torch
 from torch.nn import Parameter
 from torchmetrics.functional.image import structural_similarity_index_measure
@@ -153,7 +155,7 @@ class MipNerfModel(Model):
         return loss_dict
 
     def get_image_metrics_and_images(
-        self, outputs: dict[str, torch.Tensor], batch: dict[str, torch.Tensor]
+        self, outputs: dict[str, torch.Tensor], batch: dict[str, Any]
     ) -> tuple[dict[str, float], dict[str, torch.Tensor]]:
         image = batch["image"].to(outputs["rgb_coarse"].device)
         rgb_coarse = outputs["rgb_coarse"]

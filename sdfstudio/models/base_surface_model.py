@@ -22,7 +22,7 @@ import warnings
 from abc import abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 import torch
 from torch import Tensor as TensorType
@@ -664,7 +664,7 @@ class SurfaceModel(Model):
         return metrics_dict
 
     def get_image_metrics_and_images(
-        self, outputs: dict[str, torch.Tensor], batch: dict[str, torch.Tensor]
+        self, outputs: dict[str, torch.Tensor], batch: dict[str, Any]
     ) -> tuple[dict[str, float], dict[str, torch.Tensor]]:
         image = batch["image"].to(self.device)
         rgb = outputs["rgb"].to(self.device)

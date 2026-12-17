@@ -179,9 +179,9 @@ class Model(nn.Module):
         image_height, image_width = camera_ray_bundle.origins.shape[:2]
         num_rays = len(camera_ray_bundle)
         outputs_lists = defaultdict(list)
-        progress = get_progress("Chunking rays for rendering", disable=not progress)
-        with progress:
-            for i in progress.track(range(0, num_rays, num_rays_per_chunk)):
+        progress_bar = get_progress("Chunking rays for rendering", disable=not progress)
+        with progress_bar:
+            for i in progress_bar.track(range(0, num_rays, num_rays_per_chunk)):
                 start_idx = i
                 end_idx = i + num_rays_per_chunk
                 ray_bundle = camera_ray_bundle.get_row_major_sliced_ray_bundle(start_idx, end_idx)
@@ -196,7 +196,7 @@ class Model(nn.Module):
 
     @abstractmethod
     def get_image_metrics_and_images(
-        self, outputs: dict[str, torch.Tensor], batch: dict[str, torch.Tensor]
+        self, outputs: dict[str, torch.Tensor], batch: dict[str, Any]
     ) -> tuple[dict[str, float], dict[str, torch.Tensor]]:
         """Writes the test image outputs.
         TODO: This shouldn't return a loss

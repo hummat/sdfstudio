@@ -19,6 +19,7 @@ Implementation of VolSDF.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import nerfacc
 import torch
@@ -564,7 +565,7 @@ class DtoOModel(NerfactoModel):
         return loss_dict
 
     def get_image_metrics_and_images(
-        self, outputs: dict[str, torch.Tensor], batch: dict[str, torch.Tensor]
+        self, outputs: dict[str, torch.Tensor], batch: dict[str, Any]
     ) -> tuple[dict[str, float], dict[str, torch.Tensor]]:
         if self.use_nerfacto:
             metrics_dict, images_dict = super().get_image_metrics_and_images(outputs, batch)
