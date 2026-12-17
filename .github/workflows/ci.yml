@@ -74,8 +74,6 @@ jobs:
     env:
       # Force uv to use the interpreter provided by `actions/setup-python`.
       UV_PYTHON: python
-      # Allow uv to resolve tinycudann metadata without CUDA hardware
-      TCNN_CUDA_ARCHITECTURES: "80"
 
     steps:
       - name: Checkout
@@ -90,7 +88,7 @@ jobs:
         uses: astral-sh/setup-uv@v7
 
       - name: Sync dependencies (app + dev, CPU torch for CI)
-        run: uv sync --frozen --group dev --extra cpu
+        run: uv sync --locked --group dev --extra cpu
       - name: Format check (ruff)
         run: uv run --no-sync ruff format --check .
 
@@ -113,7 +111,6 @@ jobs:
         python-version: ["3.9", "3.10", "3.11"]
     env:
       UV_PYTHON: python
-      TCNN_CUDA_ARCHITECTURES: "80"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -127,7 +124,7 @@ jobs:
         uses: astral-sh/setup-uv@v7
 
       - name: Sync dependencies (app + dev)
-        run: uv sync --frozen --group dev --extra cpu
+        run: uv sync --locked --group dev --extra cpu
       - name: Unit tests (pytest)
         run: uv run --no-sync pytest -m "not integration and not slow"
 
@@ -141,7 +138,6 @@ jobs:
         python-version: ["3.11"]
     env:
       UV_PYTHON: python
-      TCNN_CUDA_ARCHITECTURES: "80"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -155,7 +151,7 @@ jobs:
         uses: astral-sh/setup-uv@v7
 
       - name: Sync dependencies (app + dev + docs, CPU torch for CI)
-        run: uv sync --frozen --group dev --extra docs --extra cpu
+        run: uv sync --locked --group dev --extra docs --extra cpu
       - name: Check notebook cell metadata
         run: uv run --no-sync python ./scripts/docs/add_nb_tags.py --check
 
@@ -170,7 +166,6 @@ jobs:
         python-version: ["3.9"]
     env:
       UV_PYTHON: python
-      TCNN_CUDA_ARCHITECTURES: "80"
     steps:
       - name: Free disk space
         run: |
@@ -189,6 +184,6 @@ jobs:
         uses: astral-sh/setup-uv@v7
 
       - name: Sync dependencies (app + dev)
-        run: uv sync --frozen --group dev --extra cpu
+        run: uv sync --locked --group dev --extra cpu
       - name: Integration tests (pytest)
         run: uv run --no-sync pytest -m integration --no-cov
