@@ -314,7 +314,7 @@ Before inventing new losses, consider using the priors that already exist in SDF
 
 - **Monocular priors (MonoSDF-style)**  
   When you have precomputed mono normals / depth, enable `mono_normal_loss_mult` and/or `mono_depth_loss_mult` to
-  stabilize large, weakly textured regions.
+  stabilize large, weakly textured regions. `bakedsdf` and `bakedangelo` read them too.
 
 - **Sparse SfM point constraints**  
   For scenes with reliable sparse points, use `sparse_points_sdf_loss_mult > 0` so the SDF is directly constrained at

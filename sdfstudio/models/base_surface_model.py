@@ -519,6 +519,52 @@ class SurfaceModel(Model):
 
         return outputs
 
+    def get_mask_and_prior_losses(self, outputs, batch, image: TensorType) -> dict:
+        """Foreground-mask, monocular normal and monocular depth losses, each gated by its multiplier and batch key.
+        Models that build their own loss dict (bakedsdf) call this to share them."""
+        loss_dict = {}
+        # foreground mask loss
+        if "fg_mask" in batch and self.config.fg_mask_loss_mult > 0.0:
+            fg_label = batch["fg_mask"].float().to(self.device)
+            # models with their own get_outputs (neus-acc) render the object alone into WEIGHTS
+            acc = outputs["fg_accumulation"] if "fg_accumulation" in outputs else outputs["weights"].sum(dim=1)
+            weights_sum = acc.float().clip(1e-3, 1.0 - 1e-3)
+            # Binary cross-entropy written out: F.binary_cross_entropy refuses to run under autocast.
+            bce = -(fg_label * weights_sum.log() + (1.0 - fg_label) * (1.0 - weights_sum).log()).mean()
+            loss_dict["fg_mask_loss"] = bce * self.config.fg_mask_loss_mult
+
+        # monocular normal loss
+        if "normal" in batch and self.config.mono_normal_loss_mult > 0.0:
+            normal_gt = batch["normal"].to(self.device).float()
+            normal_pred = outputs["normal"]
+            weight = batch.get("normal_confidence")
+            if weight is not None:
+                weight = weight.to(self.device).float()
+            if self.config.mono_normal_dark_gamma > 0.0:
+                dark = dark_pixel_weight(image.float(), self.config.mono_normal_dark_gamma)
+                weight = dark if weight is None else weight * dark
+            loss_dict["normal_loss"] = (
+                monosdf_normal_loss(normal_pred, normal_gt, weight) * self.config.mono_normal_loss_mult
+            )
+
+        # monocular depth loss
+        if "depth" in batch and self.config.mono_depth_loss_mult > 0.0:
+            # TODO check it's true that's we sample from only a single image
+            # TODO only supervised pixel that hit the surface and remove hard-coded scaling for depth
+            depth_gt = batch["depth"].to(self.device)[..., None]
+            depth_pred = outputs["depth"]
+
+            mask = torch.ones_like(depth_gt).reshape(1, 32, -1).bool()
+            loss_dict["depth_loss"] = (
+                self.depth_loss(
+                    depth_pred.reshape(1, 32, -1),
+                    (depth_gt * 50 + 0.5).reshape(1, 32, -1),
+                    mask,
+                )
+                * self.config.mono_depth_loss_mult
+            )
+        return loss_dict
+
     def get_loss_dict(self, outputs, batch, metrics_dict=None) -> dict:
         loss_dict = {}
         image = batch["image"].to(self.device)
@@ -530,29 +576,7 @@ class SurfaceModel(Model):
             # s3im loss
             if self.config.s3im_loss_mult > 0:
                 loss_dict["s3im_loss"] = self.s3im_loss(image, outputs["rgb"]) * self.config.s3im_loss_mult
-            # foreground mask loss
-            if "fg_mask" in batch and self.config.fg_mask_loss_mult > 0.0:
-                fg_label = batch["fg_mask"].float().to(self.device)
-                # models with their own get_outputs (neus-acc) render the object alone into WEIGHTS
-                acc = outputs["fg_accumulation"] if "fg_accumulation" in outputs else outputs["weights"].sum(dim=1)
-                weights_sum = acc.float().clip(1e-3, 1.0 - 1e-3)
-                # Binary cross-entropy written out: F.binary_cross_entropy refuses to run under autocast.
-                bce = -(fg_label * weights_sum.log() + (1.0 - fg_label) * (1.0 - weights_sum).log()).mean()
-                loss_dict["fg_mask_loss"] = bce * self.config.fg_mask_loss_mult
-
-            # monocular normal loss
-            if "normal" in batch and self.config.mono_normal_loss_mult > 0.0:
-                normal_gt = batch["normal"].to(self.device).float()
-                normal_pred = outputs["normal"]
-                weight = batch.get("normal_confidence")
-                if weight is not None:
-                    weight = weight.to(self.device).float()
-                if self.config.mono_normal_dark_gamma > 0.0:
-                    dark = dark_pixel_weight(image.float(), self.config.mono_normal_dark_gamma)
-                    weight = dark if weight is None else weight * dark
-                loss_dict["normal_loss"] = (
-                    monosdf_normal_loss(normal_pred, normal_gt, weight) * self.config.mono_normal_loss_mult
-                )
+            loss_dict.update(self.get_mask_and_prior_losses(outputs, batch, image))
 
             # intrinsic-image priors on the material outputs, only where the prediction is valid
             if "iid_valid" in batch:
@@ -571,23 +595,6 @@ class SurfaceModel(Model):
                     if mult > 0.0:
                         target = batch[f"iid_{name}"].to(self.device).float()
                         loss_dict[f"iid_{name}_loss"] = (iid_valid * torch.abs(outputs[name] - target)).mean() * mult
-
-            # monocular depth loss
-            if "depth" in batch and self.config.mono_depth_loss_mult > 0.0:
-                # TODO check it's true that's we sample from only a single image
-                # TODO only supervised pixel that hit the surface and remove hard-coded scaling for depth
-                depth_gt = batch["depth"].to(self.device)[..., None]
-                depth_pred = outputs["depth"]
-
-                mask = torch.ones_like(depth_gt).reshape(1, 32, -1).bool()
-                loss_dict["depth_loss"] = (
-                    self.depth_loss(
-                        depth_pred.reshape(1, 32, -1),
-                        (depth_gt * 50 + 0.5).reshape(1, 32, -1),
-                        mask,
-                    )
-                    * self.config.mono_depth_loss_mult
-                )
 
             # sensor depth loss
             if "sensor_depth" in batch and (
