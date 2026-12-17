@@ -120,7 +120,7 @@ class TrainerConfig(PrintableConfig):
     steps_per_eval_all_images: int = 25000
     """Number of steps between eval all images."""
     max_num_iterations: int = 1000000
-    """Maximum number of iterations to run."""
+    """Total number of iterations of the run; a run resumed from a checkpoint continues up to it."""
     mixed_precision: bool = False
     """Whether or not to use mixed precision for training."""
     relative_model_dir: Path = Path("sdfstudio_models/")

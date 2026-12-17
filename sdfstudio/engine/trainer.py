@@ -137,9 +137,11 @@ class Trainer:
 
         self._init_viewer_state()
         with TimeWriter(writer, EventName.TOTAL_TRAIN_TIME):
+            # max_num_iterations counts the whole run, so a resumed run continues up to it, where the
+            # schedulers end, instead of training that many steps more
             num_iterations = self.config.trainer.max_num_iterations
-            step = 0
-            for step in range(self._start_step, self._start_step + num_iterations):
+            step = self._start_step - 1  # the last step trained, if none are left
+            for step in range(self._start_step, num_iterations):
                 with TimeWriter(writer, EventName.ITER_TRAIN_TIME, step=step) as train_t:
                     self.pipeline.train()
 
