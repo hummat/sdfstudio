@@ -18,8 +18,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+import matplotlib
 import torch
-from matplotlib import cm
 from torch import Tensor as TensorType
 
 from sdfstudio.utils import colors
@@ -36,7 +36,7 @@ def apply_colormap(image: TensorType, cmap="viridis") -> TensorType:
         TensorType: Colored image
     """
 
-    colormap = cm.get_cmap(cmap)
+    colormap = matplotlib.colormaps[cmap]  # cm.get_cmap is gone since matplotlib 3.11
     colormap = torch.tensor(colormap.colors).to(image.device)  # type: ignore
     image_long = (image * 255).long()
     image_long_min = torch.min(image_long)
