@@ -18,6 +18,7 @@ from scripts.train import train_loop
 from sdfstudio.configs.base_config import Config
 from sdfstudio.configs.method_configs import method_configs
 from sdfstudio.data.dataparsers.blender_dataparser import BlenderDataParserConfig
+from sdfstudio.utils import writer
 
 TCNN_EXISTS = importlib.util.find_spec("tinycudann") is not None
 
@@ -45,16 +46,20 @@ def set_reduced_config(config: Config):
     # Opt-in to CUDA via `SDFSTUDIO_TEST_USE_CUDA=1`.
     config.machine.num_gpus = torch.cuda.device_count() if USE_CUDA else 0
     config.trainer.max_num_iterations = 2
-    # Avoid writing large artifacts/checkpoints in CI.
-    config.trainer.steps_per_save = 10**9
-    config.trainer.steps_per_eval_batch = 10**9
-    config.trainer.steps_per_eval_image = 10**9
+    # Run an eval batch, an eval image and a checkpoint save at step 1 so their code paths are tested;
+    # the test images are 50x50, so this stays cheap. Evaluating all images adds nothing on one image.
+    config.trainer.steps_per_save = 1
+    config.trainer.steps_per_eval_batch = 1
+    config.trainer.steps_per_eval_image = 1
     config.trainer.steps_per_eval_all_images = 10**9
 
     # reduce dataset factors; set dataset to test
     config.pipeline.datamanager.dataparser = BlenderDataParserConfig(data=Path("tests/data/lego_test"))
     config.pipeline.datamanager.train_num_images_to_sample_from = 1
     config.pipeline.datamanager.train_num_rays_per_batch = 4
+    config.pipeline.datamanager.eval_num_rays_per_batch = 16
+    # Eval at full resolution: half of the 50x50 test image is too small for LPIPS's AlexNet.
+    config.pipeline.datamanager.eval_camera_res_scale_factor = 1.0
 
     # use tensorboard logging instead of wandb
     config.vis = "tensorboard"
@@ -63,6 +68,11 @@ def set_reduced_config(config: Config):
     config.logging.local_writer.enable = False
 
     # reduce model factors
+    # Render the eval image in small chunks; the default chunk takes gigabytes on CPU.
+    config.pipeline.model.eval_num_rays_per_chunk = 128
+    # Neuralangelo's 2**22-entry hash tables take over 8 GB with their optimizer state.
+    if hasattr(config.pipeline.model, "sdf_field"):
+        config.pipeline.model.sdf_field.log2_hashmap_size = 16
     if hasattr(config.pipeline.model, "num_coarse_samples"):
         config.pipeline.model.num_coarse_samples = 4
     if hasattr(config.pipeline.model, "num_importance_samples"):
@@ -78,6 +88,13 @@ def set_reduced_config(config: Config):
         config.pipeline.model.field_implementation = "torch"
 
     return config
+
+
+def run_train(config: Config) -> None:
+    """Train in this process. Event writers are module globals that outlive a run, so drop the ones
+    earlier runs registered; they write to those runs' (possibly deleted) output directories."""
+    writer.EVENT_WRITERS.clear()
+    train_loop(local_rank=0, world_size=config.machine.num_gpus * config.machine.num_machines, config=config)
 
 
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
@@ -98,9 +115,7 @@ def test_train():
             config.output_dir = Path(tmpdir)
             config.experiment_name = "pytest"
             config.timestamp = "test"
-
-            world_size = config.machine.num_gpus * config.machine.num_machines
-            train_loop(local_rank=0, world_size=world_size, config=config)
+            run_train(config)
 
 
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
@@ -117,7 +132,7 @@ def test_train_pbr_occlusion():
         config.output_dir = Path(tmpdir)
         config.experiment_name = "pytest-pbr"
         config.timestamp = "test"
-        train_loop(local_rank=0, world_size=config.machine.num_gpus * config.machine.num_machines, config=config)
+        run_train(config)
 
 
 if __name__ == "__main__":
