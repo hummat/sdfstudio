@@ -21,11 +21,14 @@ Code for sampling pixels.
 import random
 
 import torch
+import torch.nn.functional as F
 
 from sdfstudio.utils.images import BasicImages
 
 
-def collate_image_dataset_batch(batch: dict, num_rays_per_batch: int, keep_full_image: bool = False):
+def collate_image_dataset_batch(
+    batch: dict, num_rays_per_batch: int, keep_full_image: bool = False, indices: torch.Tensor | None = None
+):
     """
     Operates on a batch of images and samples pixels to use for generating rays.
     Returns a collated batch which is input to the Graph.
@@ -35,20 +38,22 @@ def collate_image_dataset_batch(batch: dict, num_rays_per_batch: int, keep_full_
         batch: batch of images to sample from
         num_rays_per_batch: number of rays to sample per batch
         keep_full_image: whether or not to include a reference to the full image in returned batch
+        indices: (image, y, x) of the pixels to take, already chosen; None samples them here
     """
     device = batch["image"].device
     num_images, image_height, image_width, _ = batch["image"].shape
 
-    # only sample within the mask, if the mask is in the batch
-    if "mask" in batch:
-        nonzero_indices = torch.nonzero(batch["mask"][..., 0].to(device), as_tuple=False)
-        chosen_indices = random.sample(range(len(nonzero_indices)), k=num_rays_per_batch)
-        indices = nonzero_indices[chosen_indices]
-    else:
-        indices = torch.floor(
-            torch.rand((num_rays_per_batch, 3), device=device)
-            * torch.tensor([num_images, image_height, image_width], device=device)
-        ).long()
+    if indices is None:
+        # only sample within the mask, if the mask is in the batch
+        if "mask" in batch:
+            nonzero_indices = torch.nonzero(batch["mask"][..., 0].to(device), as_tuple=False)
+            chosen_indices = random.sample(range(len(nonzero_indices)), k=num_rays_per_batch)
+            indices = nonzero_indices[chosen_indices]
+        else:
+            indices = torch.floor(
+                torch.rand((num_rays_per_batch, 3), device=device)
+                * torch.tensor([num_images, image_height, image_width], device=device)
+            ).long()
 
     c, y, x = (i.flatten() for i in torch.split(indices, 1, dim=-1))
 
@@ -168,11 +173,59 @@ class PixelSampler:  # pylint: disable=too-few-public-methods
     Args:
         num_rays_per_batch: number of rays to sample per batch
         keep_full_image: whether or not to include a reference to the full image in returned batch
+        fg_fraction: share of each batch drawn from the foreground ('fg_mask') and a band around it; the rest
+            is uniform over the images, so the mask loss still sees empty space. 0 samples uniformly.
+        fg_band: width of that band as a share of the image's longer side; the silhouette lives there.
     """
 
-    def __init__(self, num_rays_per_batch: int, keep_full_image: bool = False) -> None:
+    def __init__(
+        self, num_rays_per_batch: int, keep_full_image: bool = False, fg_fraction: float = 0.0, fg_band: float = 0.0
+    ) -> None:
         self.num_rays_per_batch = num_rays_per_batch
         self.keep_full_image = keep_full_image
+        self.fg_fraction = fg_fraction
+        self.fg_band = fg_band
+        self._fg_source: torch.Tensor | None = None  # the fg_mask the cached pixels were computed from
+        self._fg_pixels: torch.Tensor | None = None
+
+    def _foreground_pixels(self, fg_mask: torch.Tensor, device: torch.device) -> torch.Tensor:
+        """Flat (image * H * W + y * W + x) indices on DEVICE of the pixels within fg_band of the foreground
+        of FG_MASK (N, H, W, 1), computed once per image batch (a new batch arrives when the dataloader
+        resamples its images)."""
+        if self._fg_source is not fg_mask:
+            num_images, height, width, _ = fg_mask.shape
+            assert num_images * height * width < 2**31, "flat pixel indices are int32"
+            radius = round(self.fg_band * max(height, width))
+            pixels = []
+            for i in range(num_images):  # one image at a time keeps the float copy small
+                band = (fg_mask[i, ..., 0] > 0.5).float()[None, None]
+                if radius > 0:  # separable square dilation
+                    band = F.max_pool2d(band, (2 * radius + 1, 1), stride=1, padding=(radius, 0))
+                    band = F.max_pool2d(band, (1, 2 * radius + 1), stride=1, padding=(0, radius))
+                pixels.append(torch.nonzero(band.flatten()).flatten().int() + i * height * width)
+            self._fg_pixels = torch.cat(pixels).to(device)
+            self._fg_source = fg_mask
+        assert self._fg_pixels is not None
+        return self._fg_pixels
+
+    def _weighted_indices(self, batch: dict) -> torch.Tensor:
+        """(image, y, x) of num_rays_per_batch pixels, fg_fraction of them from the foreground band and the
+        rest uniform over the images."""
+        if "fg_mask" not in batch or "mask" in batch:
+            raise ValueError("Foreground-weighted sampling needs 'fg_mask' and no 'mask' in the image batch.")
+        num_images, height, width, _ = batch["image"].shape
+        # the indices index every key, so they live with the image, which the dataloader may keep on the CPU
+        # while it moves the masks to the GPU
+        device = batch["image"].device
+        foreground = self._foreground_pixels(batch["fg_mask"], device)
+        num_fg = round(self.fg_fraction * self.num_rays_per_batch)
+        flat = torch.cat(
+            [
+                foreground[torch.randint(len(foreground), (num_fg,), device=device)].long(),
+                torch.randint(num_images * height * width, (self.num_rays_per_batch - num_fg,), device=device),
+            ]
+        )
+        return torch.stack([flat // (height * width), flat % (height * width) // width, flat % width], dim=-1)
 
     def set_num_rays_per_batch(self, num_rays_per_batch: int):
         """Set the number of rays to sample per batch.
@@ -188,6 +241,8 @@ class PixelSampler:  # pylint: disable=too-few-public-methods
         Args:
             image_batch: batch of images to sample from
         """
+        if self.fg_fraction > 0 and not isinstance(image_batch["image"], torch.Tensor):
+            raise NotImplementedError("Foreground-weighted sampling needs images of one size (a tensor batch).")
         if isinstance(image_batch["image"], list):
             image_batch = dict(image_batch.items())  # copy the dictioary so we don't modify the original
             pixel_batch = collate_image_dataset_batch_list(
@@ -215,6 +270,7 @@ class PixelSampler:  # pylint: disable=too-few-public-methods
                 image_batch,
                 self.num_rays_per_batch,
                 keep_full_image=self.keep_full_image,
+                indices=self._weighted_indices(image_batch) if self.fg_fraction > 0 else None,
             )
         else:
             raise ValueError("image_batch['image'] must be a list or torch.Tensor")
@@ -280,6 +336,8 @@ class EquirectangularPixelSampler(PixelSampler):  # pylint: disable=too-few-publ
 
     # overrides base method
     def sample(self, image_batch: dict):
+        if self.fg_fraction > 0:
+            raise NotImplementedError("Foreground-weighted sampling is not implemented for equirectangular images.")
         pixel_batch = collate_image_dataset_batch_equirectangular(
             image_batch, self.num_rays_per_batch, keep_full_image=self.keep_full_image
         )
