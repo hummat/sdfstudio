@@ -486,13 +486,15 @@ RGBD data is useful for high-quality surface reconstruction. [Neural RGB-D Surfa
 For SDF-based NeuS/VolSDF-style models, a few global parameters control how “thick” or “sharp” the transition band
 around the surface is:
 
-- ``bias`` (in ``SDFFieldConfig``) controls the radius of the geometric SDF sphere at initialization. With
-  ``geometric-init=True``, the last SDF MLP layer is initialized to a sphere of roughly this radius (up to sign
-  conventions via ``inside-outside``). For object-centric scenes, values around ``0.3–0.5`` are a good starting point;
-  an extremely small ``bias`` can make the initial surface so tiny that gradients are weak.
-- ``beta-init`` seeds both the VolSDF Laplace density scale and the NeuS variance network. Smaller values make the
-  initial SDF→density/alpha mapping sharper, larger values make it thicker and more forgiving. Values in the range
-  ``0.1–0.3`` work well in practice; pushing it much higher makes the initial surface very soft.
+- ``bias`` (in ``SDFFieldConfig``) offsets the geometric SDF initialization. With ``geometric-init=True`` and
+  ``inside-outside=False`` the SDF MLP starts near ``|x| - bias`` plus a positive offset, because its Softplus(β=100)
+  hidden activations are positive at zero (``inside-outside=True`` flips the sign). With two 256-wide hidden layers
+  the offset is about 0.22 at the centre: ``bias`` 0.1 starts with no zero crossing, only soft opacity around the
+  centre, while 0.3 and 0.5 start with spheres of radius about 0.2 and 0.45.
+- ``beta-init`` seeds two different quantities. The VolSDF Laplace density takes it as ``beta``, a width, so smaller
+  values start sharper. The NeuS variance network takes it as a log sharpness, ``s_val = exp(10 * beta-init)``, so
+  larger values start sharper: 0.1 gives ``s_val`` 2.7 (a band about 0.37 units wide), 0.3 gives 20 (0.05 units). The
+  examples in ``sdfstudio-examples.md`` use 0.1 for VolSDF-style models and 0.3 for NeuS-style ones.
 - ``s_val`` (logged as a metric in NeuS/DTO models) is the learned NeuS sharpness scalar; it roughly controls how thin
   the NeuS transition band around the zero level set is (thickness ≈ ``1 / s_val`` in SDF units). In a healthy run
   ``s_val`` typically rises from its initialization and then plateaus. Treat it as a diagnostic (is training doing

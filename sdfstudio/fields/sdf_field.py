@@ -152,12 +152,13 @@ class SDFFieldConfig(FieldConfig):
     When enabled, each training image gets a small latent code that can absorb exposure / white-balance /
     lighting variation in the color network instead of pushing it into geometry or BRDF parameters."""
     bias: float = 0.8
-    """Controls the radius/offset of the geometric SDF initialization.
+    """Offset of the geometric SDF initialization.
 
-    With ``geometric_init=True``, the last SDF MLP layer is initialized to a sphere whose radius is
-    roughly ``bias`` (up to sign conventions via ``inside_outside``). Smaller values focus the initial
-    field on a tight object-centric region; larger values cover a bigger volume and spread gradients
-    more widely at the start."""
+    With ``geometric_init=True`` and ``inside_outside=False`` the SDF MLP starts near ``|x| - bias`` plus a
+    positive offset: the Softplus(beta=100) hidden activations are positive at zero. With two 256-wide hidden
+    layers the offset is about 0.22 at the centre, so a ``bias`` below that starts with no zero crossing (soft
+    opacity around the centre), and 0.3 or 0.5 start with spheres of radius about 0.2 or 0.45.
+    ``inside_outside=True`` flips the sign for scenes seen from inside."""
     geometric_init: bool = True
     """Whether to use geometric initialization"""
     inside_outside: bool = True
@@ -169,11 +170,11 @@ class SDFFieldConfig(FieldConfig):
     divide_factor: float = 2.0
     """Normalization factor for multi-resolution grids"""
     beta_init: float = 0.1
-    """Initial softness scale for SDF→density/alpha around the surface.
+    """Initial sharpness of the SDF-to-density mapping, read differently by the two density models.
 
-    Used to initialize both the VolSDF Laplace density ``beta`` and the NeuS variance network
-    (which exponentiates this value internally to produce the global sharpness ``s_val``). Smaller
-    values make the initial transition sharper; larger values make it thicker and more forgiving."""
+    The VolSDF Laplace density takes it as ``beta``, a width: smaller values start sharper. The NeuS
+    variance network takes it as a log sharpness, ``s_val = exp(10 * beta_init)``: larger values start
+    sharper (0.1 gives ``s_val`` 2.7, 0.3 gives 20)."""
     encoding_type: Literal["hash", "periodic", "tensorf_vm"] = "hash"
     """feature grid encoding type"""
     position_encoding_max_degree: int = 6
