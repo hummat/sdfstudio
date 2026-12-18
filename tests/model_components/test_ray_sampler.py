@@ -2,6 +2,7 @@
 Test samplers
 """
 
+import pytest
 import torch
 
 from sdfstudio.cameras.rays import RayBundle
@@ -10,9 +11,31 @@ from sdfstudio.model_components.ray_samplers import (
     LogSampler,
     PDFSampler,
     SqrtSampler,
+    UniformLinDispPiecewiseSampler,
     UniformSampler,
 )
 from sdfstudio.model_components.scene_colliders import NearFarCollider
+
+
+@pytest.mark.parametrize("sampler_class", [UniformSampler, LinearDisparitySampler, UniformLinDispPiecewiseSampler])
+def test_spaced_samplers_never_step_backwards(sampler_class):
+    """Empty intervals (ObjectCollider's misses) give zero deltas and nearly empty ones non-negative deltas. A
+    negative delta gives a negative proposal weight, which the proposal sampler's fractional anneal power turns
+    into NaN."""
+    torch.manual_seed(0)
+    nears = torch.rand(512, 1) * 5.0 + 0.01
+    fars = torch.cat([nears[:256], nears[256:] + 1e-6])
+    ray_bundle = RayBundle(
+        origins=torch.zeros(512, 3),
+        directions=torch.ones(512, 3),
+        pixel_area=torch.ones(512, 1),
+        nears=nears,
+        fars=fars,
+    )
+    deltas = sampler_class(num_samples=64, single_jitter=True)(ray_bundle).deltas
+
+    assert (deltas[:256] == 0).all(), "an empty interval must give zero-length samples"
+    assert (deltas >= 0).all(), "samples must never step backwards along the ray"
 
 
 def test_uniform_sampler():
