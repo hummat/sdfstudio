@@ -46,6 +46,22 @@ from sdfstudio.utils.misc import step_check
 from sdfstudio.utils.writer import EventName, TimeWriter
 from sdfstudio.viewer.server import viewer_utils
 
+# One GradScaler serves every optimizer. It starts at 2**16, halves on each step whose gradients are not
+# finite and doubles after 2000 clean ones. At 2**-16 gradients have been NaN or inf for over 30 steps
+# more than they were clean; at 2**-128, 1/scale overflows and the unscale hands NaN to every optimizer.
+MIN_GRAD_SCALE = 2.0**-16
+
+
+def check_grad_scale(scale: float, loss_dict: dict[str, torch.Tensor]) -> None:
+    """Stop training once the grad scale shows persistently non-finite gradients, naming the losses at fault."""
+    if scale < MIN_GRAD_SCALE:
+        bad = [name for name, value in loss_dict.items() if not torch.isfinite(value).all()]
+        raise RuntimeError(
+            f"Gradients are persistently non-finite (grad scale {scale:.3g}); "
+            f"non-finite losses: {', '.join(bad) or 'none'}"
+        )
+
+
 if TYPE_CHECKING:
     from sdfstudio.configs.base_config import Config
 
@@ -174,6 +190,7 @@ class Trainer:
                     writer.put_scalar(name="Train Loss", scalar=loss, step=step)
                     writer.put_dict(name="Train Loss Dict", scalar_dict=loss_dict, step=step)
                     writer.put_dict(name="Train Metrics Dict", scalar_dict=metrics_dict, step=step)
+                    check_grad_scale(self.grad_scaler.get_scale(), loss_dict)
 
                 self.eval_iteration(step)
 

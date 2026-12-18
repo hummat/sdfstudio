@@ -6,9 +6,18 @@ import itertools
 from types import SimpleNamespace
 
 import pytest
+import torch
 
-from sdfstudio.engine.trainer import Trainer
+from sdfstudio.engine.trainer import Trainer, check_grad_scale
 from sdfstudio.utils import writer
+
+
+def test_grad_scale_check_stops_persistent_nan_and_names_the_loss() -> None:
+    losses = {"rgb_loss": torch.tensor(0.1), "interlevel_loss": torch.tensor(float("nan"))}
+    # a single skipped step only halves the scale: training goes on
+    check_grad_scale(2.0**15, losses)
+    with pytest.raises(RuntimeError, match="non-finite losses: interlevel_loss$"):
+        check_grad_scale(2.0**-17, losses)
 
 
 @pytest.mark.parametrize(("start", "trained"), [(0, list(range(10))), (7, [7, 8, 9]), (10, [])])
@@ -30,6 +39,7 @@ def test_train_ends_at_max_num_iterations(monkeypatch: pytest.MonkeyPatch, start
         train_iteration=lambda step: (steps.append(step), (0.0, {}, {}))[1],
         eval_iteration=lambda step: None,
         save_checkpoint=saved.append,
+        grad_scaler=SimpleNamespace(get_scale=lambda: 1.0),
     )
     monkeypatch.setattr(writer, "time", itertools.count().__next__)  # nonzero step durations
     monkeypatch.setattr(writer, "put_time", lambda **_: None)
