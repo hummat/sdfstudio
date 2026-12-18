@@ -65,6 +65,7 @@ from sdfstudio.model_components.renderers import (
 from sdfstudio.model_components.scene_colliders import (
     AABBBoxCollider,
     NearFarCollider,
+    ObjectCollider,
     SphereCollider,
 )
 from sdfstudio.models.base_model import Model, ModelConfig
@@ -212,10 +213,14 @@ class SurfaceModel(Model):
         elif self.scene_box.collider_type == "sphere":
             # TODO do we also use near if the ray don't intersect with the sphere
             self.collider = SphereCollider(radius=self.scene_box.radius, soft_intersection=True)
+        elif self.scene_box.collider_type == "object":
+            # radius 1: the foreground sphere of get_foreground_mask
+            self.collider = ObjectCollider(self.scene_box.object_rotation, self.scene_box.object_half_extents)
         else:
             raise NotImplementedError
 
-        if self.config.auto_near_far_plane:
+        # the object's bounds are per ray and tighter than camera-distance planes
+        if self.config.auto_near_far_plane and self.scene_box.collider_type != "object":
             metadata = self.kwargs.get("metadata", {})
             camera_distance_bounds = metadata.get("camera_distance_bounds") if isinstance(metadata, Mapping) else None
             if (

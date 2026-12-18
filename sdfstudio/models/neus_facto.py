@@ -195,7 +195,9 @@ class NeuSFactoModel(NeuSModel):
             num_nerf_samples_per_ray=self.config.num_neus_samples_per_ray,
             num_proposal_samples_per_ray=self.config.num_proposal_samples_per_ray,
             num_proposal_network_iterations=self.config.num_proposal_iterations,
-            use_uniform_sampler=False,
+            # the object collider's segments are short and bounded: the disparity spacing for unbounded
+            # scenes would crowd the samples towards the camera
+            use_uniform_sampler=self.scene_box.collider_type == "object",
             single_jitter=self.config.use_single_jitter,
             update_sched=update_schedule,
         )

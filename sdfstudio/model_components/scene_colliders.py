@@ -135,6 +135,64 @@ class NearFarCollider(SceneCollider):
         return ray_bundle
 
 
+class ObjectCollider(SceneCollider):
+    """Bounds each ray by an object's box intersected with the sphere around the origin, the SDF's foreground
+    region (base_surface_model's get_foreground_mask). A ray that misses that region gets a zero-length
+    interval outside the sphere, where it renders transparent: there the background field's alpha is exactly 0
+    and an SDF positive outside the object gives an alpha near 0.
+
+    Args:
+        rotation: (3, 3), columns are the box's axes
+        half_extents: (3,) box half sizes along those axes; the box is centred at the origin
+        radius: sphere radius
+        near_plane: smallest distance from the ray origin
+    """
+
+    def __init__(
+        self,
+        rotation: TensorType,
+        half_extents: TensorType,
+        radius: float = 1.0,
+        near_plane: float = 0.01,
+        **kwargs,
+    ) -> None:
+        super().__init__(**kwargs)
+        self.register_buffer("rotation", rotation.float())
+        self.register_buffer("half_extents", half_extents.float())
+        self.radius = radius
+        self.near_plane = near_plane
+
+    def set_nears_and_fars(self, ray_bundle: RayBundle) -> RayBundle:
+        origins, directions = ray_bundle.origins, ray_bundle.directions
+        # slabs in the box's frame; a direction parallel to a slab gets huge t of the right signs. Elementwise
+        # products, not matmuls, so autocast keeps them in float32.
+        box_origins = (origins[..., None] * self.rotation).sum(dim=-2)
+        box_directions = (directions[..., None] * self.rotation).sum(dim=-2)
+        box_directions = torch.where(box_directions.abs() < 1e-9, torch.full_like(box_directions, 1e-9), box_directions)
+        t1 = (-self.half_extents - box_origins) / box_directions
+        t2 = (self.half_extents - box_origins) / box_directions
+        box_near = torch.minimum(t1, t2).amax(dim=-1, keepdim=True)
+        box_far = torch.maximum(t1, t2).amin(dim=-1, keepdim=True)
+
+        a = (directions * directions).sum(dim=-1, keepdim=True)
+        b = (origins * directions).sum(dim=-1, keepdim=True)
+        c = (origins * origins).sum(dim=-1, keepdim=True) - self.radius**2
+        discriminant = b * b - a * c
+        root = discriminant.clamp_min(0.0).sqrt()
+        sphere_near, sphere_far = (-b - root) / a, (-b + root) / a
+
+        nears = torch.maximum(torch.maximum(box_near, sphere_near), torch.full_like(box_near, self.near_plane))
+        fars = torch.minimum(box_far, sphere_far)
+        miss = (discriminant <= 0) | (fars <= nears)
+        # just past the sphere's exit, or the near plane for a ray that never enters it
+        outside = torch.where(discriminant > 0, sphere_far + 1e-3, torch.zeros_like(sphere_far)).clamp_min(
+            self.near_plane
+        )
+        ray_bundle.nears = torch.where(miss, outside, nears)
+        ray_bundle.fars = torch.where(miss, outside, fars)
+        return ray_bundle
+
+
 class SphereCollider(SceneCollider):
     """Sets the nears and fars with intersection with sphere.
 
