@@ -108,6 +108,24 @@ def test_object_collider_bounds_rays_by_box_and_sphere(rotation, origin, directi
         )
 
 
+def test_object_bound_distance_is_negative_exactly_where_rays_sample():
+    """The mesh export clips the field to signed_distance < 0; that must be the region the rays train."""
+    torch.manual_seed(0)
+    rotation = torch.linalg.qr(torch.randn(3, 3))[0]
+    collider = ObjectCollider(rotation, torch.tensor([0.5, 0.2, 0.9]))  # the sphere cuts the box's long ends
+    origins = torch.nn.functional.normalize(torch.randn(256, 3), dim=-1) * 3.0
+    directions = torch.nn.functional.normalize(-origins + 0.8 * torch.randn(256, 3), dim=-1)
+
+    rays = collider(RayBundle(origins=origins, directions=directions, pixel_area=torch.ones(256, 1)))
+
+    t = torch.linspace(0.0, 6.0, 1201)
+    distance = collider.signed_distance(origins[:, None] + t[None, :, None] * directions[:, None])
+    sampled = (t >= rays.nears) & (t <= rays.fars) & (rays.fars > rays.nears)
+    clear = distance.abs() > 1e-4  # off the boundary, where rounding decides either way
+    assert sampled.any() and (~sampled).any()
+    assert torch.equal(distance[clear] < 0, sampled[clear])
+
+
 def test_object_collider_is_not_replaced_by_camera_distance_planes():
     scene_box = SceneBox(
         aabb=torch.tensor([[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]]),

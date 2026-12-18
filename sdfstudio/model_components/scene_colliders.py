@@ -192,6 +192,14 @@ class ObjectCollider(SceneCollider):
         ray_bundle.fars = torch.where(miss, outside, fars)
         return ray_bundle
 
+    def signed_distance(self, positions: TensorType) -> TensorType:
+        """Signed distance to the box intersected with the sphere, negative inside; outside it is a lower bound,
+        which is all marching cubes needs. No ray samples the field outside this region."""
+        local = (positions[..., None] * self.rotation).sum(dim=-2)
+        q = local.abs() - self.half_extents
+        box = q.clamp_min(0.0).norm(dim=-1) + q.amax(dim=-1).clamp_max(0.0)
+        return torch.maximum(box, positions.norm(dim=-1) - self.radius)
+
 
 class SphereCollider(SceneCollider):
     """Sets the nears and fars with intersection with sphere.

@@ -14,6 +14,7 @@ import tyro
 from rich.console import Console
 
 from sdfstudio.model_components.ray_samplers import save_points
+from sdfstudio.model_components.scene_colliders import ObjectCollider
 from sdfstudio.utils.eval_utils import eval_setup
 from sdfstudio.utils.marching_cubes import (
     get_surface_occupancy,
@@ -72,6 +73,15 @@ class ExtractMesh:
 
         CONSOLE.print("Extract mesh with marching cubes and may take a while")
 
+        collider = pipeline.model.collider
+
+        def sdf(x: torch.Tensor) -> torch.Tensor:
+            d = pipeline.model.field.forward_geonetwork(x)[:, 0]
+            if isinstance(collider, ObjectCollider):
+                # no ray ever samples outside the object bound, so the field there is untrained: count it as empty
+                d = torch.maximum(d, collider.signed_distance(x))
+            return d
+
         if self.create_visibility_mask:
             assert self.resolution % 512 == 0
 
@@ -98,9 +108,7 @@ class ExtractMesh:
                 torch.save(coarse_mask, "coarse_mask.pt")
 
             get_surface_sliding_with_contraction(
-                sdf=lambda x: (
-                    pipeline.model.field.forward_geonetwork(x)[:, 0] - self.marching_cube_threshold
-                ).contiguous(),
+                sdf=lambda x: (sdf(x) - self.marching_cube_threshold).contiguous(),
                 resolution=self.resolution,
                 bounding_box_min=self.bounding_box_min,
                 bounding_box_max=self.bounding_box_max,
@@ -128,7 +136,7 @@ class ExtractMesh:
             assert self.resolution % 512 == 0
             # for sdf we can multi-scale extraction.
             get_surface_sliding(
-                sdf=lambda x: pipeline.model.field.forward_geonetwork(x)[:, 0].contiguous(),
+                sdf=lambda x: sdf(x).contiguous(),
                 resolution=self.resolution,
                 bounding_box_min=self.bounding_box_min,
                 bounding_box_max=self.bounding_box_max,
