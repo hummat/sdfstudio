@@ -41,6 +41,11 @@ class ImagesToNerfstudioDataset(ColmapConverterToNerfstudioDataset):
     def main(self) -> None:
         """Process images into a nerfstudio dataset."""
 
+        if self.crop_factor == "auto" and not self.skip_colmap:
+            raise ValueError(
+                "--crop-factor auto gives each frame its own window, so SfM must see the full frames: "
+                "run it first and pass --skip-colmap."
+            )
         require_cameras_exist = False
         if self.colmap_model_path != ColmapConverterToNerfstudioDataset.default_colmap_path():
             if not self.skip_colmap:
@@ -68,12 +73,12 @@ class ImagesToNerfstudioDataset(ColmapConverterToNerfstudioDataset):
             self.camera_type = "perspective"
 
         summary_log = []
-        crop_factors = []
+        crop_factors: dict[str, tuple[float, float, float, float]] = {}  # per copied image name, under auto
 
         # Copy and downscale images
         if not self.skip_image_processing:
             # Copy images to output directory
-            image_rename_map_paths, crop_factors = process_data_utils.copy_images(
+            image_rename_map_paths, train_crops = process_data_utils.copy_images(
                 self.data,
                 image_dir=self.image_dir,
                 crop_factor=self.crop_factor,
@@ -84,8 +89,9 @@ class ImagesToNerfstudioDataset(ColmapConverterToNerfstudioDataset):
                 keep_image_dir=False,
             )
             image_rename_map = {a.relative_to(self.data).as_posix(): b.name for a, b in image_rename_map_paths.items()}
+            crop_factors = {b.name: crop for b, crop in zip(image_rename_map_paths.values(), train_crops)}
             if self.eval_data is not None:
-                eval_image_rename_map_paths, crop_factors = process_data_utils.copy_images(
+                eval_image_rename_map_paths, eval_crops = process_data_utils.copy_images(
                     self.eval_data,
                     image_dir=self.image_dir,
                     crop_factor=self.crop_factor,
@@ -99,6 +105,7 @@ class ImagesToNerfstudioDataset(ColmapConverterToNerfstudioDataset):
                     a.relative_to(self.eval_data).as_posix(): b.name for a, b in eval_image_rename_map_paths.items()
                 }
                 image_rename_map.update(eval_image_rename_map)
+                crop_factors.update(zip((b.name for b in eval_image_rename_map_paths.values()), eval_crops))
 
             num_frames = len(image_rename_map)
             summary_log.append(f"Starting with {num_frames} images")
@@ -132,15 +139,13 @@ class ImagesToNerfstudioDataset(ColmapConverterToNerfstudioDataset):
         if require_cameras_exist and not (self.absolute_colmap_model_path / "cameras.bin").exists():
             raise RuntimeError(f"Could not find existing COLMAP results ({self.colmap_model_path / 'cameras.bin'}).")
 
-        if crop_factors:
-            assert all(crop_factors[0] == cf for cf in crop_factors), "All images must have the same crop factor"
-            self.crop_factor = crop_factors[0]
         if self.save_transforms:
             summary_log += self._save_transforms(
                 num_frames,
                 image_id_to_depth_path,
                 None,
                 image_rename_map,
+                crop_factors or None,
             )
 
         CONSOLE.log("[bold green]:tada: :tada: :tada: All DONE :tada: :tada: :tada:")

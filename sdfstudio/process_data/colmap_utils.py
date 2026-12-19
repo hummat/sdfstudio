@@ -407,7 +407,12 @@ def colmap_to_json(
     ply_filename="sparse_pc.ply",
     keep_original_world_coordinate: bool = False,
     use_single_camera_mode: bool = True,
-    crop_factor: Union[tuple[float, float, float, float], list] = (0.0, 0.0, 0.0, 0.0),
+    crop_factor: Union[tuple[float, float, float, float], dict[str, tuple[float, float, float, float]]] = (
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ),
 ) -> int:
     """Converts COLMAP's cameras.bin and images.bin to a JSON file.
 
@@ -422,7 +427,8 @@ def colmap_to_json(
                     Colmap optimized world often have y direction of the first camera pointing towards down direction,
                     while sdfstudio world set z direction to be up direction for viewer.
         use_single_camera_mode: If True, use the first camera for all frames.
-        crop_factor: Crop factor to adjust the intrinsics for the crop.
+        crop_factor: Crop factors (top, bottom, left, right) to adjust the intrinsics for, shared by all frames or
+            per image file name (after image_rename_map).
     Returns:
         The number of registered images.
     """
@@ -433,8 +439,9 @@ def colmap_to_json(
     # im_id_to_image = recon.images
     cam_id_to_camera = read_cameras_binary(recon_dir / "cameras.bin")
     im_id_to_image = read_images_binary(recon_dir / "images.bin")
-    if set(cam_id_to_camera.keys()) != {1} or isinstance(crop_factor, list):
+    if len(cam_id_to_camera) > 1:
         CONSOLE.print(f"[bold yellow]Warning: More than one camera found in {recon_dir}")
+    if set(cam_id_to_camera.keys()) != {1} or isinstance(crop_factor, dict):
         use_single_camera_mode = False  # update bool: one camera per frame
         out = {}  # out = {"camera_model": parse_colmap_camera_params(cam_id_to_camera[1])["camera_model"]}
     else:  # one camera for all frames
@@ -443,7 +450,7 @@ def colmap_to_json(
         out.update({"w": w, "h": h, "cx": cx, "cy": cy})
 
     frames = []
-    for i, (im_id, im_data) in enumerate(im_id_to_image.items()):
+    for im_id, im_data in im_id_to_image.items():
         # NB: COLMAP uses Eigen / scalar-first quaternions
         # * https://colmap.github.io/format.html
         # * https://github.com/colmap/colmap/blob/bf3e19140f491c3042bfd85b7192ef7d249808ec/src/base/pose.cc#L75
@@ -482,6 +489,7 @@ def colmap_to_json(
                 name = image_rename_map[stem + ".PNG"]
             else:
                 raise ValueError(f"Image name {name} with extension {Path(name).suffix} not found in image_rename_map")
+        frame_crop = crop_factor[name] if isinstance(crop_factor, dict) else crop_factor
         name = Path(f"./images/{name}")
 
         frame = {
@@ -503,7 +511,7 @@ def colmap_to_json(
                 intrinsics["h"],
                 intrinsics["cx"],
                 intrinsics["cy"],
-                crop_factor[i] if isinstance(crop_factor, list) else crop_factor,
+                frame_crop,
             )
             intrinsics.update({"w": w, "h": h, "cx": cx, "cy": cy})
             frame.update(intrinsics)

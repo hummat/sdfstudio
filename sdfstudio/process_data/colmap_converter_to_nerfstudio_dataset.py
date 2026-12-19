@@ -97,7 +97,9 @@ class ColmapConverterToNerfstudioDataset(BaseConverterToNerfstudioDataset):
         0.0,
         0.0,
     )
-    """Portion of the image to crop. All values should be in [0,1]. (top, bottom, left, right)"""
+    """Portion of the image to crop. All values should be in [0,1]. (top, bottom, left, right). Or auto: cut
+       every frame to one window size around its alpha mask (the largest mask box plus 10% on each side),
+       which gives each frame its own principal point; needs SfM on the full frames (--skip-colmap)."""
     crop_bottom: float = 0.0
     """Portion of the image to crop from the bottom.
        Can be used instead of `crop-factor 0.0 [num] 0.0 0.0` Should be in [0,1].
@@ -133,12 +135,14 @@ class ColmapConverterToNerfstudioDataset(BaseConverterToNerfstudioDataset):
         image_id_to_depth_path: Optional[dict[int, Path]] = None,
         camera_mask_path: Optional[Path] = None,
         image_rename_map: Optional[dict[str, str]] = None,
+        crop_factors: Optional[dict[str, tuple[float, float, float, float]]] = None,
     ) -> list[str]:
         """Save colmap transforms into the output folder
 
         Args:
             image_id_to_depth_path: When including sfm-based depth, embed these depth file paths in the exported json
             image_rename_map: Use these image names instead of the names embedded in the COLMAP db
+            crop_factors: Each image's own crop, by image name, in place of crop_factor
         """
         summary_log = []
         if (self.absolute_colmap_model_path / "cameras.bin").exists():
@@ -150,7 +154,7 @@ class ColmapConverterToNerfstudioDataset(BaseConverterToNerfstudioDataset):
                     camera_mask_path=camera_mask_path,
                     image_rename_map=image_rename_map,
                     use_single_camera_mode=self.use_single_camera_mode,
-                    crop_factor=self.crop_factor,
+                    crop_factor=crop_factors if crop_factors is not None else self.crop_factor,
                 )
                 if self.min_match_ratio and num_matched_frames / num_frames < self.min_match_ratio:
                     Path(self.output_dir / "transforms.json").unlink()

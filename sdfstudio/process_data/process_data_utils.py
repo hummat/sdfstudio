@@ -46,6 +46,8 @@ POLYCAM_UPSCALING_TIMES = 2
 ALLOWED_RAW_EXTS = [".cr2"]
 """Suffix to use for converted images from raw."""
 RAW_CONVERTED_SUFFIX = ".jpg"
+AUTO_CROP_MARGIN = 0.1
+"""Share of the largest mask box added on each side of the window that `crop_factor="auto"` cuts."""
 
 
 class CameraModel(Enum):
@@ -262,11 +264,12 @@ def copy_images_list(
         num_downscales: Number of times to downscale the images. Downscales by 2 each time.
         image_prefix: Prefix for the image filenames.
         crop_border_pixels: If not None, crops each edge by the specified number of pixels.
-        crop_factor: Portion of the image to crop. Should be in [0,1] (top, bottom, left, right)
+        crop_factor: Portion of the image to crop. Should be in [0,1] (top, bottom, left, right), or "auto"
+            to cut every frame to a window around the alpha channel's mask (see `auto_crop_factors`).
         verbose: If True, print extra logging.
         keep_image_dir: If True, don't delete the output directory if it already exists.
     Returns:
-        A list of the copied image Paths.
+        A list of the copied image Paths, and under "auto" each one's crop factors.
     """
 
     # Remove original directory and its downscaled versions
@@ -281,6 +284,8 @@ def copy_images_list(
 
     copied_image_paths = []
     crop_factors = []
+    mask_boxes = []
+    frame_sizes = []
 
     # Images should be 1-indexed for the rest of the pipeline.
     for idx, image_path in enumerate(image_paths):
@@ -314,28 +319,16 @@ def copy_images_list(
 
         if crop_factor == "auto":
             image = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
-            if image.shape[2] == 4:
-                crop_factors.append(compute_crop_factor_from_bounding_box(image[:, :, 3]))
-            else:
-                crop_factors.append((0.0, 0.0, 0.0, 0.0))
+            height, width = image.shape[:2]
+            # A frame without alpha keeps all of itself, which leaves every frame uncropped.
+            has_alpha = image.ndim == 3 and image.shape[2] == 4
+            mask_boxes.append(mask_box(image[:, :, 3]) if has_alpha else (0, 0, width, height))
+            frame_sizes.append((width, height))
         else:
             crop_factors.append(crop_factor)
 
     if crop_factor == "auto":
-        # same_dimensions = False
-
-        # Find the minimum value for each component (top, bottom, left, right)
-        # to get the maximum common crop area across all images
-        max_common_crop = (
-            min(cf[0] for cf in crop_factors),  # min top crop
-            min(cf[1] for cf in crop_factors),  # min bottom crop
-            min(cf[2] for cf in crop_factors),  # min left crop
-            min(cf[3] for cf in crop_factors),  # min right crop
-        )
-        # Replace all individual crop factors with the common one
-        crop_factors = [max_common_crop] * len(crop_factors)
-        if verbose:
-            CONSOLE.log(f"Using maximum common crop factor: {max_common_crop}")
+        crop_factors = auto_crop_factors(mask_boxes, frame_sizes)
 
     nn_flag = "" if not nearest_neighbor else ":flags=neighbor"
     downscale_chains = [f"[t{i}]scale=iw/{2**i}:ih/{2**i}{nn_flag}[out{i}]" for i in range(num_downscales + 1)]
@@ -352,11 +345,12 @@ def copy_images_list(
     )
 
     num_frames = len(image_paths)
-    # ffmpeg batch commands assume all images are the same dimensions.
-    # When this is not the case (e.g. mixed portrait and landscape images), we need to do individually.
-    # (Unfortunately, that is much slower.)
-    for framenum in range(1, (1 if same_dimensions else num_frames) + 1):
-        framename = f"{image_prefix}%05d" if same_dimensions else f"{image_prefix}{framenum:05d}"
+    # ffmpeg batch commands assume all images have the same dimensions and crop.
+    # When this is not the case (e.g. mixed portrait and landscape images, or per-frame crop windows),
+    # we need to do individually. (Unfortunately, that is much slower.)
+    per_frame = not same_dimensions or len(set(crop_factors)) > 1
+    for framenum in range(1, (num_frames if per_frame else 1) + 1):
+        framename = f"{image_prefix}{framenum:05d}" if per_frame else f"{image_prefix}%05d"
         ffmpeg_cmd = f'ffmpeg -y -noautorotate -i "{image_dir / f"{framename}{copied_image_paths[0].suffix}"}" '
 
         crop_cmd = ""
@@ -750,20 +744,33 @@ def save_mask(
     return mask_path / "mask.png"
 
 
-def compute_crop_factor_from_bounding_box(
-    alpha_mask: np.ndarray,
-) -> tuple[float, float, float, float]:
-    rows = np.any(alpha_mask > 0, axis=1)
-    cols = np.any(alpha_mask > 0, axis=0)
+def mask_box(alpha: np.ndarray) -> Optional[tuple[int, int, int, int]]:
+    """(left, top, right, bottom), right and bottom exclusive, of ALPHA's nonzero pixels; None if it has none."""
+    cols = np.flatnonzero(alpha.any(axis=0))
+    rows = np.flatnonzero(alpha.any(axis=1))
+    if cols.size == 0:
+        return None
+    return int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1
 
-    min_y, max_y = np.where(rows)[0][[0, -1]]
-    min_x, max_x = np.where(cols)[0][[0, -1]]
 
-    height, width = alpha_mask.shape
-
-    top = min_y / height  # Distance from top
-    bottom = (height - max_y - 1) / height  # Distance from bottom
-    left = min_x / width  # Distance from left
-    right = (width - max_x - 1) / width  # Distance from right
-
-    return top, bottom, left, right
+def auto_crop_factors(
+    boxes: list[Optional[tuple[int, int, int, int]]],
+    sizes: list[tuple[int, int]],
+    margin: float = AUTO_CROP_MARGIN,
+) -> list[tuple[float, float, float, float]]:
+    """Crop factors (top, bottom, left, right) that cut every frame to one window size: the largest mask box
+    (left, top, right, bottom) plus MARGIN of its size on each side, at most the smallest frame (width,
+    height). Each window centres on its frame's box (on the frame if the mask is empty, None) and stays inside
+    the frame, so the frames share their size but not their principal point. The factors are whole pixels,
+    which ffmpeg's crop and `adjust_intrinsics_for_crop` round back exactly."""
+    known = [box for box in boxes if box is not None] or [(0, 0, w, h) for w, h in sizes]
+    width = min(min(w for w, _ in sizes), math.ceil(max(b[2] - b[0] for b in known) * (1 + 2 * margin)))
+    height = min(min(h for _, h in sizes), math.ceil(max(b[3] - b[1] for b in known) * (1 + 2 * margin)))
+    factors = []
+    for box, (w, h) in zip(boxes, sizes):
+        left, top, right, bottom = box or (0, 0, w, h)
+        x = min(max(round((left + right - width) / 2), 0), w - width)
+        y = min(max(round((top + bottom - height) / 2), 0), h - height)
+        factors.append((y / h, (h - y - height) / h, x / w, (w - x - width) / w))
+    CONSOLE.log(f"Cropping every frame to a {width}x{height} window around its mask")
+    return factors
