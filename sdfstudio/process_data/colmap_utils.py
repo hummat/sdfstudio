@@ -496,16 +496,17 @@ def colmap_to_json(
             frame["depth_file_path"] = str(depth_path.relative_to(depth_path.parent.parent))
 
         if not use_single_camera_mode:  # add the camera parameters for this frame
-            out = parse_colmap_camera_params(cam_id_to_camera[im_data.camera_id])
+            # Not into OUT: top-level intrinsics are shared by all frames and override theirs.
+            intrinsics = parse_colmap_camera_params(cam_id_to_camera[im_data.camera_id])
             w, h, cx, cy = adjust_intrinsics_for_crop(
-                out["w"],
-                out["h"],
-                out["cx"],
-                out["cy"],
+                intrinsics["w"],
+                intrinsics["h"],
+                intrinsics["cx"],
+                intrinsics["cy"],
                 crop_factor[i] if isinstance(crop_factor, list) else crop_factor,
             )
-            out.update({"w": w, "h": h, "cx": cx, "cy": cy})
-            frame.update(out)
+            intrinsics.update({"w": w, "h": h, "cx": cx, "cy": cy})
+            frame.update(intrinsics)
 
         frames.append(frame)
 
