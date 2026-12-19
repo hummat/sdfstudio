@@ -632,7 +632,9 @@ def query_nerf_textures(
     if N == 0:
         return {"rgb": torch.zeros(H, W, 3, device=device)}
 
-    def render(directions: Tensor) -> dict[str, Tensor]:
+    material_keys = ("normal", "diffuse", "specular", "roughness", "tint", "metallic")
+
+    def render(directions: Tensor, keys: tuple[str, ...]) -> dict[str, Tensor]:
         # Rays start half a ray length outside the surface; a (1, N) "image" the model chunks internally.
         ray_bundle = RayBundle(
             origins=(flat_surface_origins - 0.5 * ray_length * directions).unsqueeze(0),
@@ -643,24 +645,20 @@ def query_nerf_textures(
             nears=torch.zeros(1, N, 1, device=device),
             fars=torch.full((1, N, 1), ray_length, device=device),
         )
-        return pipeline.model.get_outputs_for_camera_ray_bundle(ray_bundle, progress=True)
+        return pipeline.model.get_outputs_for_camera_ray_bundle(ray_bundle, progress=True, keys=keys)
 
     with torch.no_grad():
         CONSOLE.print(f"Querying NeRF along the normal: {N} valid texels")
-        outputs = render(-flat_surface_normals)
+        outputs = render(-flat_surface_normals, ("rgb", *material_keys))
         rgb = outputs["rgb"].reshape(N, 3).to(device)
-        other_outputs = {
-            key: outputs[key].reshape(N, -1)
-            for key in ("normal", "diffuse", "specular", "roughness", "tint", "metallic")
-            if key in outputs
-        }
+        other_outputs = {key: outputs[key].reshape(N, -1) for key in material_keys if key in outputs}
         if normal_fd_step is not None and "normal" in other_outputs:
             field = pipeline.model.field
             analytic, delta = field.config.use_numerical_gradients, field.numerical_gradients_delta
             field.config.use_numerical_gradients = True
             field.set_numerical_gradients_delta(normal_fd_step)
             CONSOLE.print(f"Querying finite-difference normals along the normal, step {normal_fd_step:.5f}")
-            other_outputs["normal"] = render(-flat_surface_normals)["normal"].reshape(N, -1)
+            other_outputs["normal"] = render(-flat_surface_normals, ("normal",))["normal"].reshape(N, -1)
             field.config.use_numerical_gradients = analytic
             field.set_numerical_gradients_delta(delta)
 
@@ -672,7 +670,8 @@ def query_nerf_textures(
             weighted_rgb = torch.zeros_like(rgb)
             for k in range(directions.shape[1]):
                 CONSOLE.print(f"[cyan]Rendering from the camera ranked {k + 1}/{directions.shape[1]} per texel")
-                weighted_rgb += weights[:, k : k + 1] * render(directions[:, k])["rgb"].reshape(N, 3).to(device)
+                seen_rgb = render(directions[:, k], ("rgb",))["rgb"].reshape(N, 3).to(device)
+                weighted_rgb += weights[:, k : k + 1] * seen_rgb
             total_weight = weights.sum(dim=1, keepdim=True)
             seen = total_weight[:, 0] > 0
             rgb[seen] = weighted_rgb[seen] / total_weight[seen]

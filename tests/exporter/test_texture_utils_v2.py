@@ -18,7 +18,7 @@ class OrbitColourModel(nn.Module):
 
     device = torch.device("cpu")
 
-    def get_outputs_for_camera_ray_bundle(self, ray_bundle: RayBundle, progress: bool = False) -> dict:
+    def get_outputs_for_camera_ray_bundle(self, ray_bundle: RayBundle, progress: bool = False, keys=None) -> dict:
         looks_down = ray_bundle.directions[..., 2:] < -0.2
         rgb = torch.where(looks_down, torch.tensor(SEEN), torch.tensor(UNSEEN)).expand(-1, -1, 3)
         return {"rgb": rgb, "normal": -ray_bundle.directions}

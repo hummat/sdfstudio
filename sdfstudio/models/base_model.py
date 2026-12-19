@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -167,13 +168,15 @@ class Model(nn.Module):
 
     @torch.no_grad()
     def get_outputs_for_camera_ray_bundle(
-        self, camera_ray_bundle: RayBundle, progress: bool = False
+        self, camera_ray_bundle: RayBundle, progress: bool = False, keys: Optional[Collection[str]] = None
     ) -> dict[str, torch.Tensor]:
         """Takes in camera parameters and computes the output of the model.
 
         Args:
             camera_ray_bundle: ray bundle to calculate outputs over
             progress: whether to show progress bar
+            keys: outputs to keep, all tensor outputs when None. The surface models also return per-sample
+                tensors (weights, ray_points), each the sample count times the size of a per-ray output.
         """
         num_rays_per_chunk = self.config.eval_num_rays_per_chunk
         image_height, image_width = camera_ray_bundle.origins.shape[:2]
@@ -187,7 +190,7 @@ class Model(nn.Module):
                 ray_bundle = camera_ray_bundle.get_row_major_sliced_ray_bundle(start_idx, end_idx)
                 outputs = self.forward(ray_bundle=ray_bundle)
                 for output_name, output in outputs.items():
-                    if torch.is_tensor(output):
+                    if torch.is_tensor(output) and (keys is None or output_name in keys):
                         outputs_lists[output_name].append(output.cpu())
         outputs = {}
         for output_name, outputs_list in outputs_lists.items():
