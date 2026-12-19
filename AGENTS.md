@@ -69,5 +69,9 @@ sdf-train neus-facto sdfstudio-data --data <path>
    ```
    If format check fails, run `uv run ruff format .` to fix, then re-run the pipeline.
 3. **Doc check**: verify if docs need updating
+4. **Reconstruction changes** (fields, samplers, losses, defaults): tests show that the code runs,
+   not that it reconstructs better. Measure the change with mini-mesh's benchmark, on the scenes its
+   [Choosing scenes](https://github.com/hummat/mini-mesh/blob/main/docs/benchmark.md#choosing-scenes)
+   section picks for it.
 
 If `uv run` fails (sandbox/offline): fall back to `.venv/bin/*` or set `UV_CACHE_DIR=$PWD/.uv-cache`.
