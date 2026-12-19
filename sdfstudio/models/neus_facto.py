@@ -434,7 +434,10 @@ class NeuSFactoModel(NeuSModel):
 
         field_outputs = self.field(ray_samples, return_alphas=True)
 
-        if self.config.background_model != "none":
+        # The merge replaces samples outside the unit sphere, and the object collider keeps every sample of a
+        # ray that meets the box inside it: with the background behind the box the merge would only cost a
+        # background pass over all samples.
+        if self.config.background_model != "none" and not self.config.background_past_object:
             field_outputs = self.forward_background_field_and_merge(ray_samples, field_outputs)
 
         alphas = field_outputs[FieldHeadNames.ALPHA]
