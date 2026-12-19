@@ -135,7 +135,10 @@ class Nerfstudio(DataParser):
         width = []
         distort = []
 
-        for frame in meta["frames"]:
+        # The train/eval split below goes by index, and transforms.json lists frames in the order the pose
+        # solver registered them, which changes from run to run; sorted, every run of a scene trains on the
+        # same frames.
+        for frame in sorted(meta["frames"], key=lambda frame: frame["file_path"]):
             filepath = PurePath(frame["file_path"])
             fname = self._get_fname(filepath)
             if not fname.exists():
