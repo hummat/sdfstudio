@@ -42,8 +42,12 @@ class SceneBox:
     """far plane for each image"""
     radius: Optional[float] = 1.0
     """radius of sphere"""
-    collider_type: Literal["box", "near_far", "sphere"] = "box"
+    collider_type: Literal["box", "near_far", "sphere", "object"] = "box"
     """collider type for each ray, default is box"""
+    object_rotation: Optional[TensorType] = None
+    """(3, 3) for the "object" collider: its columns are the object box's axes; the box is centred at the origin"""
+    object_half_extents: Optional[TensorType] = None
+    """(3,) for the "object" collider: the object box's half sizes along those axes"""
 
     def get_diagonal_length(self):
         """Returns the longest diagonal length."""

@@ -118,8 +118,10 @@ class SpacedSampler(Sampler):
 
         s_near, s_far = (self.spacing_fn(x) for x in (ray_bundle.nears.clone(), ray_bundle.fars.clone()))
 
+        # s_near + x * (s_far - s_near) is monotone in x under rounding and exactly s_near on an empty interval;
+        # x * s_far + (1 - x) * s_near is neither, and its negative deltas turn the proposal weights into NaN.
         def spacing_to_euclidean_fn(x):
-            return self.spacing_fn_inv(x * s_far + (1 - x) * s_near)
+            return self.spacing_fn_inv(s_near + x * (s_far - s_near))
 
         euclidean_bins = spacing_to_euclidean_fn(bins)  # [num_rays, num_samples+1]
 

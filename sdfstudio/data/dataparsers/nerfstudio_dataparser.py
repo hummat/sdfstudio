@@ -38,6 +38,8 @@ from sdfstudio.utils.io import load_from_json
 
 CONSOLE = Console(width=120)
 MAX_AUTO_RESOLUTION = 1600
+OBJECT_BOX_PADDING = 0.05
+"""Field units added to each side of the object's box: room for a mask-hull bound that runs slightly short."""
 
 
 def load_normals(image_idx: int, filenames: list[Path], rotations: torch.Tensor) -> dict:
@@ -89,6 +91,11 @@ class NerfstudioDataParserConfig(DataParserConfig):
     """Whether to use all images for training. If True, all images are used for training."""
     train_split_fraction: float = 0.9
     """The fraction of images to use for training. The remaining images are for eval."""
+    object_radius: float = 0.8
+    """When transforms.json carries an `object_bound` ({center, half_extents, radius} in the frames' world
+    coordinates, e.g. a mask hull), centre the object at the origin and scale its radius to this, which
+    replaces scale_factor and auto_scale_poses, and bound every ray by the object's box and the unit sphere.
+    0 ignores the bound."""
 
 
 @dataclass
@@ -222,17 +229,31 @@ class Nerfstudio(DataParser):
         )
 
         # Scale poses
-        scale_factor = 1.0
-        if self.config.auto_scale_poses:
-            if self.config.auto_scale_poses == "max":
-                scale_factor /= float(torch.max(torch.abs(poses[:, :3, 3])))
-            elif self.config.auto_scale_poses == "mean":
-                scale_factor /= float(torch.mean(torch.norm(poses[:, :3, 3], dim=1)))
-            elif self.config.auto_scale_poses == "median":
-                scale_factor /= float(torch.median(torch.norm(poses[:, :3, 3], dim=1)))
-            CONSOLE.log(f"Estimated object scale: {scale_factor}")
+        object_bound = meta.get("object_bound") if self.config.object_radius > 0 else None
+        if object_bound is not None:
+            # The orientation is a rotation, so the bound's radius holds in the oriented frame and its box
+            # turns with the frame's rotation.
+            rotation = transform_matrix[:3, :3]
+            center = rotation @ torch.tensor(object_bound["center"], dtype=poses.dtype) + transform_matrix[:3, 3]
+            poses[:, :3, 3] -= center
+            transform_matrix[:3, 3] -= center
+            scale_factor = self.config.object_radius / float(object_bound["radius"])
+            CONSOLE.log(
+                f"Object bound: radius {object_bound['radius']:.4g} scaled to {self.config.object_radius} "
+                f"(scale factor {scale_factor:.4g}); scale_factor and auto_scale_poses don't apply"
+            )
+        else:
+            scale_factor = 1.0
+            if self.config.auto_scale_poses:
+                if self.config.auto_scale_poses == "max":
+                    scale_factor /= float(torch.max(torch.abs(poses[:, :3, 3])))
+                elif self.config.auto_scale_poses == "mean":
+                    scale_factor /= float(torch.mean(torch.norm(poses[:, :3, 3], dim=1)))
+                elif self.config.auto_scale_poses == "median":
+                    scale_factor /= float(torch.median(torch.norm(poses[:, :3, 3], dim=1)))
+                CONSOLE.log(f"Estimated object scale: {scale_factor}")
 
-        scale_factor *= self.config.scale_factor
+            scale_factor *= self.config.scale_factor
         poses[:, :3, 3] *= scale_factor
 
         camera_distances = torch.norm(poses[:, :3, 3], dim=1)
@@ -259,6 +280,11 @@ class Nerfstudio(DataParser):
                 dtype=torch.float32,
             )
         )
+        if object_bound is not None:
+            scene_box.collider_type = "object"
+            scene_box.object_rotation = rotation.float()
+            half_extents = torch.tensor(object_bound["half_extents"], dtype=torch.float32)
+            scene_box.object_half_extents = half_extents * scale_factor + OBJECT_BOX_PADDING
 
         if "camera_model" in meta:
             camera_type = CAMERA_MODEL_TO_TYPE[meta["camera_model"]]

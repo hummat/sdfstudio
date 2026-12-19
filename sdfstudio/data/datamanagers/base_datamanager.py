@@ -271,6 +271,12 @@ class VanillaDataManagerConfig(InstantiateConfig):
     train_num_times_to_repeat_images: int = -1
     """When not training on all images, number of iterations before picking new
     images. If -1, never pick new images."""
+    train_fg_sample_fraction: float = 0.0
+    """Share of each training batch drawn from the foreground mask (the dataset's 'fg_mask') and a band around
+    it; the rest stays uniform over the images. 0 samples uniformly. Pays off when the object covers a small
+    part of the frame."""
+    train_fg_sample_band: float = 0.02
+    """Width of that band around the foreground, as a share of the image's longer side."""
     eval_num_rays_per_batch: int = 1024
     """Number of rays per batch to use per eval iteration."""
     eval_num_images_to_sample_from: int = -1
@@ -380,7 +386,12 @@ class VanillaDataManager(DataManager):  # pylint: disable=abstract-method
             collate_fn=self.config.collate_fn,
         )
         self.iter_train_image_dataloader = iter(self.train_image_dataloader)
-        self.train_pixel_sampler = self._get_pixel_sampler(self.train_dataset, self.config.train_num_rays_per_batch)
+        self.train_pixel_sampler = self._get_pixel_sampler(
+            self.train_dataset,
+            self.config.train_num_rays_per_batch,
+            fg_fraction=self.config.train_fg_sample_fraction,
+            fg_band=self.config.train_fg_sample_band,
+        )
         self.train_camera_optimizer = self.config.camera_optimizer.setup(
             num_cameras=self.train_dataset.cameras.size, device=self.device
         )
