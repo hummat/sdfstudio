@@ -36,7 +36,6 @@ class NeuralangeloModelConfig(NeuSModelConfig):
     """Neuralangelo Model Config"""
 
     _target: type = field(default_factory=lambda: NeuralangeloModel)
-    # TODO move to base model config since it can be used in all models
     enable_progressive_hash_encoding: bool = True
     """whether to use progressive hash encoding"""
     enable_numerical_gradients_schedule: bool = True
@@ -47,10 +46,6 @@ class NeuralangeloModelConfig(NeuSModelConfig):
     """curvature loss weight"""
     curvature_loss_warmup_steps: int = 5000
     """curvature loss warmup steps"""
-    level_init: int = 4
-    """initial level of multi-resolution hash encoding"""
-    steps_per_level: int = 5000
-    """steps per level of multi-resolution hash encoding"""
 
 
 class NeuralangeloModel(NeuSModel):
@@ -72,8 +67,6 @@ class NeuralangeloModel(NeuSModel):
     ) -> list[TrainingCallback]:
         callbacks = super().get_training_callbacks(training_callback_attributes)
 
-        # read the hash encoding parameters from field
-        level_init = self.config.level_init
         # schedule the delta in numerical gradients computation
         max_res = self.field.max_res
         base_res = self.field.base_res
@@ -102,22 +95,7 @@ class NeuralangeloModel(NeuSModel):
                 )
             )
 
-        # schedule the current level of multi-resolution hash encoding
-        if self.config.enable_progressive_hash_encoding:
-
-            def set_mask(step):
-                # TODO make this consistent with delta schedule
-                level = int(step / steps_per_level) + 1
-                level = max(level, level_init)
-                self.field.update_mask(level)
-
-            callbacks.append(
-                TrainingCallback(
-                    where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
-                    update_every_num_iters=1,
-                    func=set_mask,
-                )
-            )
+        # the hash level mask is scheduled by NeuSModel
         # schedule the curvature loss weight
         # linear warmup for 5000 steps to 5e-4 and then decay as delta
         if self.config.enable_curvature_loss_schedule:

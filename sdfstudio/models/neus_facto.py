@@ -26,7 +26,6 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from torch import Tensor as TensorType
-from torch.nn import Parameter
 
 from sdfstudio.cameras.rays import RayBundle, RaySamples
 from sdfstudio.engine.callbacks import (
@@ -34,6 +33,7 @@ from sdfstudio.engine.callbacks import (
     TrainingCallbackAttributes,
     TrainingCallbackLocation,
 )
+from sdfstudio.engine.optimizers import ParamGroups
 from sdfstudio.field_components.field_heads import FieldHeadNames
 from sdfstudio.field_components.pbr import (
     IRRADIANCE_KAPPA_INV,
@@ -102,9 +102,6 @@ class NeuSFactoModelConfig(NeuSModelConfig):
     """initial beta for annealing function"""
     beta_anneal_end: float = 0.0002
     """final beta for annealing function"""
-    # TODO move to base model config since it can be used in all models
-    enable_progressive_hash_encoding: bool = False
-    """whether to use progressive hash encoding"""
     enable_numerical_gradients_schedule: bool = False
     """whether to use numerical gradients delta schedule"""
     enable_curvature_loss_schedule: bool = False
@@ -113,8 +110,6 @@ class NeuSFactoModelConfig(NeuSModelConfig):
     """curvature loss weight"""
     curvature_loss_warmup_steps: int = 20_000
     """curvature loss warmup steps"""
-    level_init: int = 4
-    """initial level of multi-resolution hash encoding"""
     steps_per_level: int = 10_000
     """steps per level of multi-resolution hash encoding"""
     pbr_ndf_specular_loss_mult: float = 0.0
@@ -202,11 +197,15 @@ class NeuSFactoModel(NeuSModel):
             update_sched=update_schedule,
         )
 
-    def get_param_groups(self) -> dict[str, list[Parameter]]:
+    def get_param_groups(self) -> ParamGroups:
         param_groups = super().get_param_groups()
         param_groups["proposal_networks"] = list(self.proposal_networks.parameters())
         if self.config.pbr_occlusion:
-            param_groups["fields"] += list(self.indirect_light.parameters())
+            indirect_light = list(self.indirect_light.parameters())
+            if self.config.encoding_lr is None:
+                param_groups["fields"] += indirect_light
+            else:  # NeuSModel split the field into torch param groups: the light trains with the MLPs
+                param_groups["fields"][0]["params"] += indirect_light  # type: ignore[index]
         return param_groups
 
     def _foreground_weights(self, weights: TensorType, ray_samples: RaySamples) -> TensorType:
@@ -346,8 +345,6 @@ class NeuSFactoModel(NeuSModel):
                 )
             )
 
-        # read the hash encoding parameters from field
-        level_init = self.config.level_init
         # schedule the delta in numerical gradients computation
         max_res = self.field.max_res
         base_res = self.field.base_res
@@ -376,22 +373,7 @@ class NeuSFactoModel(NeuSModel):
                 )
             )
 
-        # schedule the current level of multi-resolution hash encoding
-        if self.config.enable_progressive_hash_encoding:
-
-            def set_mask(step):
-                # TODO make this consistent with delta schedule
-                level = int(step / steps_per_level) + 1
-                level = max(level, level_init)
-                self.field.update_mask(level)
-
-            callbacks.append(
-                TrainingCallback(
-                    where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
-                    update_every_num_iters=1,
-                    func=set_mask,
-                )
-            )
+        # the hash level mask is scheduled by NeuSModel
         # schedule the curvature loss weight
         # linear warmup for 5000 steps to 5e-4 and then decay as delta
         self.curvature_loss_multi_factor = 1.0

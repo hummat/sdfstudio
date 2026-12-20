@@ -19,6 +19,7 @@ Implementation of NeuS.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Optional
 
 from sdfstudio.cameras.rays import RayBundle
 from sdfstudio.engine.callbacks import (
@@ -26,7 +27,9 @@ from sdfstudio.engine.callbacks import (
     TrainingCallbackAttributes,
     TrainingCallbackLocation,
 )
+from sdfstudio.engine.optimizers import ParamGroups
 from sdfstudio.field_components.field_heads import FieldHeadNames
+from sdfstudio.fields.sdf_field import active_hash_levels
 from sdfstudio.model_components.losses import nerfstudio_distortion_loss
 from sdfstudio.model_components.ray_samplers import NeuSSampler
 from sdfstudio.models.base_surface_model import SurfaceModel, SurfaceModelConfig
@@ -51,6 +54,16 @@ class NeuSModelConfig(SurfaceModelConfig):
     """Distortion loss multiplier (Mip-NeRF 360 style, single-level)."""
     anneal_end: int = 50000
     """Number of iterations for NeuS cos-anneal schedule. Set to 0 to disable (NeuS2-style)."""
+    enable_progressive_hash_encoding: bool = False
+    """Coarse-to-fine hash grid (Neuralangelo): train with the first level_init levels, switch level l on at step
+    (l - 1) * steps_per_level; switched-off levels feed zeros to the SDF network. Needs sdf_field.encoding_type hash."""
+    level_init: int = 4
+    """Hash grid levels on from the first step under enable_progressive_hash_encoding"""
+    steps_per_level: int = 5000
+    """Steps between two hash grid levels under enable_progressive_hash_encoding"""
+    encoding_lr: Optional[float] = None
+    """Learning rate of the SDF field's grid encoding; the rest of the field keeps the fields optimizer's rate and
+    the fields scheduler scales both. None trains the whole field at the fields optimizer's rate."""
 
 
 class NeuSModel(SurfaceModel):
@@ -75,6 +88,14 @@ class NeuSModel(SurfaceModel):
         )
 
         self.anneal_end = self.config.anneal_end
+        if self.config.enable_progressive_hash_encoding:
+            self.field.save_hash_level_mask(self.config.level_init)
+
+    def get_param_groups(self) -> ParamGroups:
+        param_groups: ParamGroups = {**super().get_param_groups()}
+        if self.config.encoding_lr is not None:
+            param_groups["fields"] = self.field.encoding_param_groups(self.config.encoding_lr)
+        return param_groups
 
     def get_training_callbacks(
         self, training_callback_attributes: TrainingCallbackAttributes
@@ -92,6 +113,19 @@ class NeuSModel(SurfaceModel):
                     where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
                     update_every_num_iters=1,
                     func=set_anneal,
+                )
+            )
+
+        if self.config.enable_progressive_hash_encoding:
+
+            def set_mask(step):
+                self.field.update_mask(active_hash_levels(step, self.config.level_init, self.config.steps_per_level))
+
+            callbacks.append(
+                TrainingCallback(
+                    where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
+                    update_every_num_iters=1,
+                    func=set_mask,
                 )
             )
 
