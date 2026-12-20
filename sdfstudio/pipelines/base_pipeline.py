@@ -264,6 +264,9 @@ class VanillaPipeline(Pipeline):
         """
         ray_bundle, batch = self.datamanager.next_train(step)
         model_outputs = self._model(ray_bundle)
+        if self.config.datamanager.train_error_sample_fraction > 0:
+            image = batch["image"].to(model_outputs["rgb"].device)
+            self.datamanager.train_pixel_sampler.record_error((model_outputs["rgb"] - image).abs().mean(dim=-1))
         metrics_dict = self.model.get_metrics_dict(model_outputs, batch)
 
         camera_opt_param_group = self.config.datamanager.camera_optimizer.param_group
