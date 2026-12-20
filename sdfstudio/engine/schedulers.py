@@ -171,12 +171,15 @@ class ExponentialSchedulerConfig(InstantiateConfig):
 
 @dataclass
 class NeuSSchedulerConfig(InstantiateConfig):
-    """Basic scheduler config with self-defined exponential decay schedule"""
+    """Linear warmup, then a cosine decay to learning_rate_alpha times the rate at max_steps."""
 
     _target: type = field(default_factory=lambda: NeuSScheduler)
     warm_up_end: int = 5000
     learning_rate_alpha: float = 0.05
     max_steps: int = 300000
+    decay_start: Optional[int] = None
+    """Holds the full rate from warm_up_end to this step and decays only after it (warmup-stable-decay). A run
+    resumed from a checkpoint of the constant phase with decay_start at that step ends as a run of max_steps."""
 
     def setup(self, optimizer=None, lr_init=None, **kwargs) -> Any:
         """Returns the instantiated object using the config."""
@@ -185,21 +188,23 @@ class NeuSSchedulerConfig(InstantiateConfig):
             self.warm_up_end,
             self.learning_rate_alpha,
             self.max_steps,
+            self.decay_start,
         )
 
 
 class NeuSScheduler(lr_scheduler.LambdaLR):
-    """Starts with a flat lr schedule until it reaches N epochs then applies a given scheduler"""
+    """Linear warmup to the full rate, then a cosine decay from decay_start (default: warm_up_end) to max_steps,
+    after which the rate stays at learning_rate_alpha times the full rate."""
 
-    def __init__(self, optimizer, warm_up_end, learning_rate_alpha, max_steps) -> None:
+    def __init__(self, optimizer, warm_up_end, learning_rate_alpha, max_steps, decay_start=None) -> None:
+        start = warm_up_end if decay_start is None else decay_start
+
         def func(step):
             if step < warm_up_end:
-                learning_factor = step / warm_up_end
-            else:
-                alpha = learning_rate_alpha
-                progress = (step - warm_up_end) / (max_steps - warm_up_end)
-                learning_factor = (np.cos(np.pi * progress) + 1.0) * 0.5 * (1 - alpha) + alpha
-            return learning_factor
+                return step / warm_up_end
+            # decay_start == max_steps (a run that holds the full rate to its end) drops to alpha after max_steps
+            progress = np.clip((step - start) / max(max_steps - start, 1), 0.0, 1.0)
+            return (np.cos(np.pi * progress) + 1.0) * 0.5 * (1 - learning_rate_alpha) + learning_rate_alpha
 
         super().__init__(optimizer, lr_lambda=func)
 

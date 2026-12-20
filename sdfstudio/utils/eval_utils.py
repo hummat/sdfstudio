@@ -136,6 +136,8 @@ def eval_setup(
     # Derive checkpoint dir from config file location (not stored output_dir) for portability
     # Config file lives at {base_dir}/config.yml, checkpoints at {base_dir}/{relative_model_dir}
     config.trainer.load_dir = config_dir / config.trainer.relative_model_dir
+    # A resumed run's load_step names the checkpoint it started from in another run's directory.
+    config.trainer.load_step = None
     config.pipeline.datamanager.eval_image_indices = None
 
     # setup pipeline (which includes the DataManager)
