@@ -163,15 +163,13 @@ class Nerfstudio(DataParser):
             if not width_fixed:
                 assert "w" in frame, "width not specified in frame"
                 width.append(int(frame["w"]))
-            if not distort_fixed:
+            if not distort_fixed:  # each frame's own distortion (one camera per frame, e.g. per-frame crops)
                 distort.append(
                     camera_utils.get_distortion_params(
-                        k1=float(meta["k1"]) if "k1" in meta else 0.0,
-                        k2=float(meta["k2"]) if "k2" in meta else 0.0,
-                        k3=float(meta["k3"]) if "k3" in meta else 0.0,
-                        k4=float(meta["k4"]) if "k4" in meta else 0.0,
-                        p1=float(meta["p1"]) if "p1" in meta else 0.0,
-                        p2=float(meta["p2"]) if "p2" in meta else 0.0,
+                        **{
+                            key: float(frame.get(key, meta.get(key, 0.0)))
+                            for key in ("k1", "k2", "k3", "k4", "p1", "p2")
+                        }
                     )
                 )
 
