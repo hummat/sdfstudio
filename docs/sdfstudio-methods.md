@@ -5,6 +5,7 @@ This is a short documentation of SDFStudio, organized as follows:
 - [Methods](#Methods)
 - [Representations](#Representations)
 - [Supervision](#Supervision)
+- [Opt-in Training Options](#opt-in-training-options)
 
 # Methods
 
@@ -528,6 +529,114 @@ The defaults are ``auto-near-plane-margin=0.8``, ``auto-far-plane-margin=1.2``, 
 ``auto-near-plane-min=0.01``. Explicit near/far overrides still have highest priority: if
 ``--pipeline.model.overwrite-near-far-plane True`` is set, ``near-plane`` and ``far-plane`` are used instead of
 auto bounds.
+
+# Opt-in Training Options
+
+This fork adds the options below. Each is off unless set (the object bound: unless the data carries one), so a run
+without them trains as before. Each entry gives the flag, what it does, why it exists and what it measured. Unless an
+entry says otherwise, the measurement is
+[mini-mesh](https://github.com/hummat/mini-mesh)'s benchmark on the Blender GT renders `tarian` and
+`warrior-horseback`: the grid photo recipe (`neus` with mini-mesh's `neus-grid-fast` config, foreground fraction
+0.75, unmasked photos, seed 42), scored in the GT frame against a control on the same fork. "F@0.1 / F@0.05" is the
+change in F-score at 0.1 mm / 0.05 mm on the GT surface the cameras see.
+
+## Object Bound
+
+``nerfstudio-data --object-radius R`` (default 0.8; 0 ignores the bound). Only acts when ``transforms.json`` carries
+an ``object_bound`` (centre, half extents and radius in the frames' world coordinates; mini-mesh's
+``scripts/object_bound.py`` writes it from the mask hull). The dataparser then centres the object and scales its
+radius to ``R`` of the unit sphere the SDF owns, replacing ``scale-factor`` and ``auto-scale-poses``. The ``object``
+collider clips each ray to the object's box (padded by 0.05) and the unit sphere, replacing the camera-distance
+near/far planes and ``auto-near-far-plane``. ``neus-facto`` draws its first proposal samples uniformly on these short
+intervals, and ``extract_mesh.py`` clips the SDF to the bound, since no ray trains the field outside it.
+
+Why: captures put the object at scales up to 2.6x apart in the SDF's sphere, a close capture can leave part of it
+outside the sphere, and camera-distance near planes cut visible surface when cameras come close.
+
+Measured (``neus-facto``, 10k steps, foreground fraction 0.75, against the same runs without the bound): ties on
+c3po (F@0.1 0.389 vs 0.390), the knight (0.739, inside the control's two-seed range 0.719 to 0.745), gothic_statue
+(0.779 vs 0.775), Gandalf and Guard (held-out mask IoU within 0.001). It wins where the old near plane cut surface:
+the typewriter F@0.1 0.155 vs 0.131 (the old near plane cut 8.7% of its visible surface), and the knight at 2x
+resolution accuracy 0.190 vs 7.216 mm, F@0.1 0.768 vs 0.694. Dropping it on warrior-horseback, a centaur and a
+thermos gained 0.4 to 0.6 dB scaled PSNR and no visible geometry. With photo backgrounds on ``neus-facto`` the run
+fills the box, since the background field only replaces samples outside the unit sphere; see the next entry.
+
+## Background Past the Object Box
+
+``--pipeline.model.background-past-object True`` (``neus-facto``; needs the object collider and a background model).
+Rays end at the object's box; the background field renders from where each ray leaves the box to ``far-plane-bg``,
+weighted by the transmittance the SDF leaves. Off, the remainder is ``background-color``, which suits cut-outs.
+
+Why: under the object bound the background field never sees a sample, so a run on photo backgrounds paints the
+background with object density and fills the box.
+
+Measured (``neus-facto``, 10k steps, PBR, foreground fraction 0.75, photo backgrounds with mask loss off, against
+cut-out runs): Guard kept its geometry (held-out mask IoU 0.938 vs 0.944) and gained 0.7 dB scaled PSNR; Gandalf
+collapsed (the SDF filled the box under a tilted sheet, IoU 0.08); c3po lost geometry (F@0.1 visible 0.418 vs 0.475,
+IoU 0.794 vs 0.939). Nothing isolates the flag from the photo-background recipe, which lost to the grid recipe:
+the ``neus`` model already renders the background from each ray's exit from the box.
+
+## Foreground Ray Sampling
+
+``--pipeline.datamanager.train-fg-sample-fraction F`` (default 0) and ``train-fg-sample-band`` (default 0.02 of the
+image's longer side). Draws ``F`` of each training batch from the ``fg_mask`` pixels dilated by the band; the rest
+stays uniform over the frame, so the mask loss still sees empty space.
+
+Why: a small object in a large frame gets a few percent of the rays (Gandalf at 1080x1920: 131 to 156 object rays of
+4096 per step).
+
+Measured (``neus-facto``, 10k steps, PBR, object bound, 0.75 against uniform rays, F@0.1 visible): warrior-horseback
+0.697 vs 0.641 (two seeds), gothic_statue 0.888 vs 0.834 (two seeds), tarian 0.855 vs 0.781. On a thermos it left a
+hollow internal shell (chamfer 0.540 vs 0.037 mm); the ``neus`` sampler with fraction 0.75 does not (0.029 and
+0.031 mm).
+
+## Error-Weighted Ray Sampling
+
+``--pipeline.datamanager.train-error-sample-fraction F`` (default 0; needs ``train-fg-sample-fraction`` above 0).
+Draws ``F`` of the foreground rays from 8x8-pixel cells of the foreground band in proportion to each cell's running
+colour error, cells not yet hit first; the rest stay uniform over the band.
+
+Why: rays then gather where the fit is still poor, at edges and fine relief.
+
+Measured: 0.5 at 10k steps, F@0.1 / F@0.05 +0.008 / +0.009 (mean of both scenes); at 20k steps over two seeds
++0.002 / -0.000, normal consistency +0.003. Not a default.
+
+## Warmup-Stable-Decay Schedule
+
+``--optimizers.fields.scheduler.decay-start N`` (default None: the cosine decay starts at ``warm-up-end``); set it on
+each optimizer whose scheduler is ``NeuSSchedulerConfig``. The rate holds at full from ``warm-up-end`` to ``N`` and
+decays to ``max-steps`` only after it (Hägele et al. 2024, [arXiv:2405.18392](https://arxiv.org/abs/2405.18392)).
+
+Why: one run can branch into several lengths. A run resumed from a checkpoint of the constant phase with
+``decay-start`` at that step ends as a run of ``max-steps``.
+
+Measured: a 100k branch matched a plain 100k cosine run on tarian, F@0.1 0.925 vs 0.923.
+
+## Coarse-to-Fine Hash Levels
+
+``--pipeline.model.enable-progressive-hash-encoding True`` with ``--pipeline.model.level-init`` (default 4) and
+``--pipeline.model.steps-per-level`` (default 5000), now on every NeuS model (on by default in ``neuralangelo``,
+``neus2`` and ``neus-facto-angelo``, as before). Training starts with the first ``level-init`` hash levels and
+switches level ``l`` on at step ``(l - 1) * steps-per-level``; switched-off levels feed zeros to the SDF network.
+The level mask is saved with the checkpoint, so a run that stops before its last level is evaluated and exported
+with the levels it trained. Needs ``sdf-field.encoding-type hash``.
+
+Why: Neuralangelo's coarse-to-fine optimization (Li et al. 2023).
+
+Measured at 10k steps, ``level-init 4``, F@0.1 / F@0.05: 100 steps per level tarian -0.011 / -0.015,
+warrior-horseback -0.006 / -0.000; 300 steps per level tarian -0.024 / -0.037, warrior-horseback -0.019 / -0.031.
+
+## Grid Encoding Learning Rate
+
+``--pipeline.model.encoding-lr LR`` (default None, every NeuS model). The SDF field's grid encoding trains at
+``LR``, the rest of the field at the fields optimizer's rate; both are param groups of that optimizer, so its
+scheduler scales both.
+
+Why: the grid recipe trains the whole field at 1e-2, a hash grid's rate, which may be too fast for the SDF and colour
+MLPs; this lets them run slower while the grid keeps its rate.
+
+Measured at 10k steps, grid at 1e-2, F@0.1 / F@0.05: MLPs at 1e-3, tarian -0.006 / -0.009, warrior-horseback
+-0.011 / -0.023; MLPs at 3e-3, tarian -0.007 / -0.008, warrior-horseback -0.002 / -0.004.
 
 # Metrics
 
