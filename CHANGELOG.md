@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased 0.12.0
+## [0.12.0](https://github.com/hummat/sdfstudio/compare/v0.11.3..v0.12.0) - 2026-12-21
 
 This release replaces the fork's per-idea training flags with one choice per concern and deletes the options that
 lost or never ran. Run configs saved by 0.11 load through a migration in `sdf-train --trainer.load-config` and every
