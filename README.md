@@ -46,6 +46,9 @@ This fork ([hummat/sdfstudio](https://github.com/hummat/sdfstudio)) includes sig
 - ✅ Object bound, foreground and error-weighted ray sampling, clipped-highlight RGB loss
 - ✅ Monocular normal priors (with a linear decay), intrinsic-image priors (`--pipeline.model.iid-priors`) and
   alpha-channel masks for nerfstudio data
+- ✅ Beta annealing on every NeuS and VolSDF method (`--pipeline.model.use-anneal-beta`,
+  [#11](https://github.com/hummat/sdfstudio/issues/11))
+- ✅ `sdfstudio-data --center-method focus` for object captures ([#12](https://github.com/hummat/sdfstudio/issues/12))
 - ✅ Run configs saved by older releases load through a migration; options that 0.12.0 removed fail with a message
   naming them
 
@@ -65,11 +68,8 @@ This fork ([hummat/sdfstudio](https://github.com/hummat/sdfstudio)) includes sig
 
 **Documentation:**
 - ✅ Agent/development guides in `docs/agent/` (workflow, conventions, architecture)
+- ✅ [Audit of the upstream branches](docs/agent/upstream.md) `angelo` and `speedup`
 - ✅ Updated method documentation with arXiv links
-
-**Planned (see [Issues](https://github.com/hummat/sdfstudio/issues)):**
-- 🔲 Beta annealing for base surface model ([#11](https://github.com/hummat/sdfstudio/issues/11))
-- 🔲 "Focus" centering method for object-centric datasets ([#12](https://github.com/hummat/sdfstudio/issues/12))
 
 ## Upstream Updates
 

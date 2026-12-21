@@ -5,7 +5,7 @@
 ## Repository
 
 - **Origin**: `hummat/sdfstudio` (this fork) — use for issues, PRs, releases
-- **Upstream**: `autonomousvision/sdfstudio` — reference only
+- **Upstream**: `autonomousvision/sdfstudio` — reference only; [upstream.md](upstream.md) lists what its unmerged branches hold and what we took
 
 ## New Features
 
