@@ -13,6 +13,7 @@ from sdfstudio.model_components.losses import (
     RelativeL1Loss,
     dark_pixel_weight,
     gain_aligned_l1_loss,
+    linear_decay,
     monosdf_normal_loss,
 )
 
@@ -118,6 +119,12 @@ def test_dark_weight_is_one_at_gamma_zero_and_falls_with_luminance():
     weight = dark_pixel_weight(grey, 2.0)[:, 0]
     assert weight[0] == 1.0 and weight[-1] < 1e-6
     assert (weight[1:] < weight[:-1]).all()
+
+
+def test_normal_prior_weight_holds_then_falls_linearly_to_zero():
+    factors = [linear_decay(step, 1000, 5000) for step in (0, 1000, 2000, 3000, 5000, 9999)]
+    assert factors == [1.0, 1.0, 0.75, 0.5, 0.0, 0.0]
+    assert linear_decay(2500, 0, 5000) == 0.5
 
 
 def test_albedo_loss_ignores_the_prior_scale_and_invalid_pixels():

@@ -65,6 +65,13 @@ def dark_pixel_weight(rgb: TensorType, gamma: float) -> TensorType:
     return (1.0 - luminance).clamp_min(0.0)[..., None] ** gamma
 
 
+def linear_decay(step: int, start: int, end: int) -> float:
+    """Loss-weight factor: 1 up to step START, falling linearly to 0 at step END and 0 after it."""
+    if step <= start:
+        return 1.0
+    return max(0.0, (end - step) / (end - start))
+
+
 def gain_aligned_l1_loss(pred: TensorType, target: TensorType, weight: TensorType) -> TensorType:
     """Weighted L1 between PRED and TARGET [N, C] after scaling each target channel by its detached
     least-squares gain onto PRED over the weighted pixels, for targets whose absolute scale is unknown.
