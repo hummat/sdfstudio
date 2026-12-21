@@ -236,12 +236,12 @@ def sphere_trace_occlusion(
     num_steps: int,
     hit_eps: float,
     min_step: float,
-    max_radius: float,
+    inside: Callable[[TensorType], TensorType],
 ) -> TensorType:
-    """March rays through an SDF and report which hit a surface before leaving the sphere of `max_radius`.
+    """March rays through an SDF and report which hit a surface before leaving the region where `inside` holds.
 
-    sdf_fn maps (N, 3) points to (N,) signed distances, positive outside. origins, directions (N, 3) -> (N,) bool.
-    Rays still inside after `num_steps` count as unoccluded.
+    sdf_fn maps (N, 3) points to (N,) signed distances, positive outside; inside maps (N, 3) points to (N,) bool.
+    origins, directions (N, 3) -> (N,) bool. Rays still inside after `num_steps` count as unoccluded.
     """
     t = torch.zeros_like(origins[:, 0])
     hit = torch.zeros_like(t, dtype=torch.bool)
@@ -249,7 +249,9 @@ def sphere_trace_occlusion(
     for _ in range(num_steps):
         points = origins + t.unsqueeze(-1) * directions
         sdf = sdf_fn(points)
+        # a step that left the region ends the ray before its SDF there can count as a hit
+        active = active & inside(points)
         hit = hit | (active & (sdf < hit_eps))
-        active = active & ~hit & (points.norm(dim=-1) < max_radius)
+        active = active & ~hit
         t = t + torch.where(active, sdf.clamp_min(min_step), torch.zeros_like(t))
     return hit

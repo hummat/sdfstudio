@@ -242,7 +242,7 @@ All flags are set via `--pipeline.model.sdf-field.<flag-name>`.
 | `learned-specular-scale` | False | Learns per-point specular intensity instead of fixed 0.5. Requires `use-diffuse-color`. |
 | `color-model` | "mlp" | "pbr" replaces the colour MLP and the flags above with a metallic-roughness material (base colour, roughness, metallic) lit by one learned environment light (split-sum image-based lighting). Texture export then writes the base colour, and roughness and metallic into the ORM map. |
 
-With `color-model pbr`, two model options (`--pipeline.model.<flag-name>`, neus-facto) keep lighting out of the base colour. `pbr-ndf-specular-loss-mult` is the PBR-NeRF specular loss (Wu et al., CVPR 2025); with this shading it reduces to a penalty on the diffuse lobe, and the paper's settings correspond to about 6e-4 (synthetic) and 1.2e-5 (DTU). `pbr-occlusion` re-shades each ray's surface point NeRO-style: the SDF is sphere traced along the reflection and a few hemisphere directions, and occluded fractions take light from an indirect-light MLP, so cavities and self-shadowing need no darker base colour.
+With `color-model pbr`, two model options (`--pipeline.model.<flag-name>`) keep lighting out of the base colour. `pbr-ndf-specular-loss-mult` (neus-facto) is the PBR-NeRF specular loss (Wu et al., CVPR 2025); with this shading it reduces to a penalty on the diffuse lobe, and the paper's settings correspond to about 6e-4 (synthetic) and 1.2e-5 (DTU). `pbr-occlusion` (neus and neus-facto) re-shades each ray's surface point NeRO-style: the SDF is sphere traced along the reflection and a few hemisphere directions, and occluded fractions take light from an indirect-light MLP, so cavities and self-shadowing need no darker base colour. With an object bound, a traced ray stops where the bound ends, since the SDF is not fitted outside it. It follows NeRO (Liu et al., SIGGRAPH 2023) and targets recesses and self-shadowed surface that plain PBR shading can only explain with a darker base colour or dented geometry.
 
 #### Recommended Configurations (Copy/Paste)
 
@@ -385,6 +385,8 @@ subsections below provide more detailed explanations and example commands.
 We use the L1 loss for the RGB loss to supervise the volume rendered color at each ray. This is the default for all models.
 
 For dark or black surfaces that come out with holes, `--pipeline.model.rgb-loss-type RelativeL1` divides each error by the detached prediction plus `rgb-relative-eps` (RawNeRF), so dark pixels weigh more.
+
+`--pipeline.model.rgb-clip-level L` (off by default) treats ground-truth channels at or above `L` (sRGB in [0, 1]) as clipped highlights that only bound the radiance from below: there the rgb loss penalises a prediction only while it is below `L`. The rendered colour is clamped to 1, so `L` = 1.0 changes nothing; set it where the camera's highlights start to saturate, e.g. 0.98 (250/255). It targets glossy captures, where a saturated highlight otherwise pulls the specular lobe down to the clip value and the remaining error leaks into geometry or base colour.
 
 ## Mask Loss
 

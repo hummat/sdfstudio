@@ -18,10 +18,15 @@ Implementation of NeuS.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Optional
 
-from sdfstudio.cameras.rays import RayBundle
+import torch
+import torch.nn.functional as F
+from torch import Tensor as TensorType
+
+from sdfstudio.cameras.rays import RayBundle, RaySamples
 from sdfstudio.engine.callbacks import (
     TrainingCallback,
     TrainingCallbackAttributes,
@@ -29,9 +34,21 @@ from sdfstudio.engine.callbacks import (
 )
 from sdfstudio.engine.optimizers import ParamGroups
 from sdfstudio.field_components.field_heads import FieldHeadNames
+from sdfstudio.field_components.pbr import (
+    IRRADIANCE_KAPPA_INV,
+    IndirectLight,
+    cosine_hemisphere_directions,
+    ggx_kappa_inv,
+    linear_to_srgb,
+    reflect,
+    sphere_trace_occlusion,
+    split_sum_shading,
+    srgb_to_linear,
+)
 from sdfstudio.fields.sdf_field import active_hash_levels
 from sdfstudio.model_components.losses import nerfstudio_distortion_loss
 from sdfstudio.model_components.ray_samplers import NeuSSampler
+from sdfstudio.model_components.scene_colliders import ObjectCollider
 from sdfstudio.models.base_surface_model import SurfaceModel, SurfaceModelConfig
 
 
@@ -64,6 +81,20 @@ class NeuSModelConfig(SurfaceModelConfig):
     encoding_lr: Optional[float] = None
     """Learning rate of the SDF field's grid encoding; the rest of the field keeps the fields optimizer's rate and
     the fields scheduler scales both. None trains the whole field at the fields optimizer's rate."""
+    pbr_occlusion: bool = False
+    """NeRO-style occlusion-aware lighting, needs sdf_field.color_model="pbr".
+
+    Re-shades the composited surface point of every ray: the SDF is sphere traced along the reflection direction
+    and a few cosine-weighted hemisphere directions; occluded fractions take light from an indirect-light MLP
+    instead of the environment, so cavities and self-shadowing need no darker base colour."""
+    pbr_occlusion_diffuse_directions: int = 4
+    """Hemisphere directions traced per ray for diffuse ambient occlusion."""
+    pbr_occlusion_steps: int = 16
+    """Sphere-tracing steps per traced direction."""
+    pbr_occlusion_offset: float = 0.02
+    """Distance (scene units) along the normal at which tracing starts, to escape the surface it leaves."""
+    pbr_occlusion_hit_eps: float = 0.005
+    """SDF value (scene units) below which a traced ray counts as occluded; also the minimum step length."""
 
 
 class NeuSModel(SurfaceModel):
@@ -91,11 +122,110 @@ class NeuSModel(SurfaceModel):
         if self.config.enable_progressive_hash_encoding:
             self.field.save_hash_level_mask(self.config.level_init)
 
+        if self.config.pbr_occlusion:
+            if self.config.sdf_field.color_model != "pbr":
+                raise ValueError("`pbr_occlusion` needs `sdf_field.color_model='pbr'`.")
+            self.indirect_light = IndirectLight()
+
     def get_param_groups(self) -> ParamGroups:
         param_groups: ParamGroups = {**super().get_param_groups()}
         if self.config.encoding_lr is not None:
             param_groups["fields"] = self.field.encoding_param_groups(self.config.encoding_lr)
+        if self.config.pbr_occlusion:
+            indirect_light = list(self.indirect_light.parameters())
+            if self.config.encoding_lr is None:
+                param_groups["fields"] += indirect_light
+            else:  # the field is split into torch param groups: the light trains with the MLPs
+                param_groups["fields"][0]["params"] += indirect_light  # type: ignore[index]
         return param_groups
+
+    def _foreground_weights(self, weights: TensorType, ray_samples: RaySamples) -> TensorType:
+        """Rendering weights of the SDF field's samples. NeuS renders its background in a separate pass, so every
+        sample belongs to the SDF; models that merge a background field into the same samples override this."""
+        return weights
+
+    def _scene_sdf(self, points: TensorType) -> TensorType:
+        """SDF of the field at world points (N, 3) -> (N,)."""
+        if self.field.spatial_distortion is not None:
+            points = self.field.spatial_distortion(points)
+        return self.field.forward_geonetwork(points)[:, 0]
+
+    def _inside_traced_region(self, points: TensorType) -> TensorType:
+        """Where a traced ray can still meet the object (N, 3) -> (N,) bool: the object bound's region when the
+        collider samples only that (the SDF is never fitted outside it), else the foreground sphere of
+        get_foreground_mask. A ray that leaves it sees the environment."""
+        if isinstance(self.collider, ObjectCollider):
+            return self.collider.signed_distance(points) < 0.0
+        return points.norm(dim=-1) < 1.0
+
+    def shade_surface(
+        self, rgb: TensorType, field_outputs: dict, weights: TensorType, ray_samples: RaySamples, ray_bundle: RayBundle
+    ) -> TensorType:
+        """With `pbr_occlusion`, replace the foreground colour by deferred shading of the composited surface.
+
+        Base colour, roughness, metallic, normal and position are composited along each ray; visibility comes from
+        sphere tracing the SDF without gradients (NeRO stage 1). Unoccluded light comes from the field's environment
+        light, occluded light from the indirect-light MLP, and the split-sum shading matches the field's.
+        """
+        if not self.config.pbr_occlusion:
+            return rgb
+        fg_weights = self._foreground_weights(weights, ray_samples)
+        accumulation = fg_weights.sum(dim=-2)  # (rays, 1)
+        surface_weights = fg_weights / accumulation.unsqueeze(-2).clamp_min(1e-6)  # (rays, samples, 1)
+
+        def composite(values: TensorType) -> TensorType:
+            return (surface_weights * values).sum(dim=-2)
+
+        base = composite(srgb_to_linear(field_outputs["diffuse"]))
+        roughness = composite(field_outputs["roughness"])
+        metallic = composite(field_outputs["metallic"])
+        normals = F.normalize(composite(field_outputs[FieldHeadNames.NORMAL]), dim=-1)
+        points = composite(ray_samples.frustums.get_positions())
+        view = -ray_bundle.directions
+        reflected = reflect(view, normals)
+        n_dot_v = (normals * view).sum(-1, keepdim=True).clamp(0.0, 1.0)
+
+        with torch.no_grad():
+            # A random spin per ray in training turns the fixed spiral into an unbiased estimate over steps.
+            rotation = torch.rand_like(roughness) * (2.0 * math.pi) if self.training else None
+            hemisphere = cosine_hemisphere_directions(normals, self.config.pbr_occlusion_diffuse_directions, rotation)
+            directions = torch.cat([reflected.unsqueeze(1), hemisphere], dim=1)
+            origins = (points + self.config.pbr_occlusion_offset * normals).unsqueeze(1).expand_as(directions)
+            occluded = sphere_trace_occlusion(
+                self._scene_sdf,
+                origins.reshape(-1, 3),
+                directions.reshape(-1, 3),
+                num_steps=self.config.pbr_occlusion_steps,
+                hit_eps=self.config.pbr_occlusion_hit_eps,
+                min_step=self.config.pbr_occlusion_hit_eps,
+                inside=self._inside_traced_region,
+            ).view(*directions.shape[:-1], 1)
+            specular_occlusion = occluded[:, 0].to(rgb.dtype)
+            diffuse_occlusion = occluded[:, 1:].to(rgb.dtype).mean(dim=1)
+
+        condition = None
+        if self.field.config.use_appearance_embedding:
+            condition = self.field.get_appearance_embedding(ray_bundle.camera_indices.squeeze(-1), roughness.shape[:-1])
+        specular_kappa_inv = ggx_kappa_inv(roughness)
+        diffuse_kappa_inv = torch.full_like(roughness, IRRADIANCE_KAPPA_INV)
+        specular_light = torch.lerp(
+            self.field.env_light(reflected, specular_kappa_inv, condition),
+            self.indirect_light(points, reflected, specular_kappa_inv),
+            specular_occlusion,
+        )
+        diffuse_light = torch.lerp(
+            self.field.env_light(normals, diffuse_kappa_inv, condition),
+            self.indirect_light(points, normals, diffuse_kappa_inv),
+            diffuse_occlusion,
+        )
+        diffuse, specular = split_sum_shading(base, metallic, roughness, n_dot_v, specular_light, diffuse_light)
+        shaded = linear_to_srgb(diffuse + specular).clamp(0.0, 1.0)
+
+        # Swap the composited per-sample colour for the deferred one; the background term in `rgb` stays.
+        rgb = rgb - (fg_weights * field_outputs[FieldHeadNames.RGB]).sum(dim=-2) + accumulation * shaded
+        if not self.training:
+            rgb = rgb.clamp(0.0, 1.0)
+        return rgb
 
     def get_training_callbacks(
         self, training_callback_attributes: TrainingCallbackAttributes

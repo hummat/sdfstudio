@@ -50,6 +50,13 @@ class RelativeL1Loss(nn.Module):
         return (torch.abs(pred - gt) / (pred.detach() + self.eps)).mean()
 
 
+def censor_clipped(gt: TensorType, pred: TensorType, clip_level: float) -> TensorType:
+    """Target for an rgb loss that treats GT channels at or above CLIP_LEVEL as censored: the sensor only says
+    their radiance is at least that level. There the target becomes max(detached PRED, CLIP_LEVEL), so any loss
+    of |pred - target| penalises only a prediction below the level; elsewhere it is GT unchanged."""
+    return torch.where(gt >= clip_level, pred.detach().clamp_min(clip_level), gt)
+
+
 def dark_pixel_weight(rgb: TensorType, gamma: float) -> TensorType:
     """(1 - Y)^GAMMA per pixel, [N, 1], with Y the Rec. 709 luminance of the sRGB colour RGB [N, 3] in [0, 1]
     (linearised first). Shifts a prior's weight towards dark pixels, where photometric cues are weak."""
