@@ -117,8 +117,10 @@ def moge3_normals(device: str) -> Predict:
     def predict(crop: Image.Image, focal: float) -> dict[str, np.ndarray]:
         x = torch.from_numpy(np.asarray(crop, dtype=np.float32) / 255).permute(2, 0, 1).to(device)
         fov_x = math.degrees(2 * math.atan(crop.width / (2 * focal)))
+        # The normal head runs before the sparse refiner, which only refines depth; skipping it
+        # leaves the normals as they are and needs none of its triton kernels.
         with torch.no_grad():
-            out = model.infer(x, fov_x=fov_x, use_fp16=device == "cuda")
+            out = model.infer(x, fov_x=fov_x, refine_steps=0, use_fp16=device == "cuda")
         # zero where MoGe's mask rejects the pixel
         return {"normal": unit(out["normal"].float().cpu().numpy()) * OPENCV_TO_PRIOR}
 
