@@ -47,6 +47,16 @@ def test_old_colour_options_become_the_matching_appearance(tmp_path, field, appe
     assert "color_model" not in vars(sdf_field) and "use_reflections" not in vars(sdf_field)
 
 
+@pytest.mark.parametrize("appearance", ["pbr", "reflective"])
+def test_a_current_config_keeps_its_appearance(tmp_path, appearance):
+    config = copy.deepcopy(method_configs["neus-grid"])
+    config.pipeline.model.sdf_field.appearance = appearance
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.dump(config), "utf8")
+
+    assert load_config(path).pipeline.model.sdf_field.appearance == appearance, "a 0.12.0 config was re-migrated"
+
+
 def test_old_model_options_become_background_and_iid_priors(tmp_path):
     model = {
         "background_past_object": True,

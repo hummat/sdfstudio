@@ -133,6 +133,8 @@ def _migrate_surface_model(model: SurfaceModelConfig, datamanager: object) -> li
 
 
 def _migrate_sdf_field(field: SDFFieldConfig) -> list[str]:
+    if not vars(field).keys() & {"color_model", *_REF_NERF_DEFAULTS}:
+        return []  # saved by 0.12.0 or later, so `appearance` is the one that trained
     color_model = _pop(field, "color_model", "mlp")
     flags = {name: _pop(field, name, default) for name, default in _REF_NERF_DEFAULTS.items()}
     if color_model == "pbr":
