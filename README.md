@@ -36,9 +36,18 @@ This fork ([hummat/sdfstudio](https://github.com/hummat/sdfstudio)) includes sig
 - ✅ BakedSDF and BakedAngelo apply the foreground mask, monocular normal and monocular depth losses ([#13](https://github.com/hummat/sdfstudio/issues/13))
 
 **Training Additions:**
-- ✅ **PBR colour model** (`--pipeline.model.sdf-field.color-model pbr`): base colour, roughness and metallic
-  under a learned environment light, with optional ray-traced occlusion (`--pipeline.model.pbr-occlusion`)
-- ✅ Monocular normal priors and alpha-channel masks for nerfstudio data
+- ✅ **`neus-grid` method**: NeuS on a hash grid tuned for object captures, the recipe that won the fork's geometry
+  benchmarks (see [the methods docs](docs/sdfstudio-methods.md#neus-grid))
+- ✅ **Appearance choice** (`--pipeline.model.sdf-field.appearance radiance|reflective|pbr`): `pbr` gives base colour,
+  roughness and metallic under a learned environment light, with optional ray-traced occlusion
+  (`--pipeline.model.pbr-occlusion`)
+- ✅ **Background choice** (`--pipeline.model.background cutout|photo`): train on cut-outs with a mask loss or on the
+  unmasked photos with a background model
+- ✅ Object bound, foreground and error-weighted ray sampling, clipped-highlight RGB loss
+- ✅ Monocular normal priors (with a linear decay), intrinsic-image priors (`--pipeline.model.iid-priors`) and
+  alpha-channel masks for nerfstudio data
+- ✅ Run configs saved by older releases load through a migration; options that 0.12.0 removed fail with a message
+  naming them
 
 **Texture Export Improvements:**
 - ✅ **PBR texture export**: Roughness, metallic, ORM maps for glTF/Blender workflows

@@ -2,102 +2,23 @@
 
 Here, we provide commands to reproduce reconstruction results on our project page. Please download the corresponding dataset before you run the following commands.
 
-## BRDF “proxy PBR” recipes (practical, copy/paste)
+## Object captures with NeuS-grid
 
-These are lightweight, training-time Ref-NeRF-ish settings intended to produce nicer diffuse/specular separation and
-useful proxy roughness maps for export (see `PBR_BRDF_INTEGRATION.md`).
-
-All examples below assume the standard SDFStudio data parser:
+For a figure or product photographed all around (nerfstudio-format data with masks and an `object_bound`), start from
+`neus-grid`. It trains 10k steps on the unmasked photos with a PBR material:
 
 ```bash
-sdf-train neus-facto --vis viewer sdfstudio-data --data YOUR_DATA \
-  # ... add flags from the recipes below
+sdf-train neus-grid nerfstudio-data --data YOUR_DATA
 ```
 
-### Plastic / LEGO (dielectric, neutral highlights)
+The few changes that measured a difference (results in `docs/sdfstudio-methods.md`):
 
-```bash
-sdf-train neus-facto --vis viewer sdfstudio-data --data YOUR_DATA \
-  --pipeline.model.sdf-field.use-diffuse-color True \
-  --pipeline.model.sdf-field.specular-exclude-geo-features True \
-  --pipeline.model.sdf-field.use-reflections True \
-  --pipeline.model.sdf-field.use-n-dot-v True \
-  --pipeline.model.sdf-field.enable-pred-roughness True \
-  --pipeline.model.sdf-field.use-roughness-gated-specular True
-```
-
-### Glossy dielectric (ceramic, varnish, lacquer)
-
-```bash
-sdf-train neus-facto --vis viewer sdfstudio-data --data YOUR_DATA \
-  --pipeline.model.sdf-field.use-diffuse-color True \
-  --pipeline.model.sdf-field.specular-exclude-geo-features True \
-  --pipeline.model.sdf-field.use-reflections True \
-  --pipeline.model.sdf-field.use-n-dot-v True \
-  --pipeline.model.sdf-field.enable-pred-roughness True \
-  --pipeline.model.sdf-field.use-roughness-gated-specular True \
-  --pipeline.model.sdf-field.learned-specular-scale True
-```
-
-### Mixed materials (matte + shiny)
-
-```bash
-sdf-train neus-facto --vis viewer sdfstudio-data --data YOUR_DATA \
-  --pipeline.model.sdf-field.use-diffuse-color True \
-  --pipeline.model.sdf-field.use-reflections True \
-  --pipeline.model.sdf-field.use-n-dot-v True \
-  --pipeline.model.sdf-field.enable-pred-roughness True \
-  --pipeline.model.sdf-field.use-roughness-in-color-mlp True \
-  --pipeline.model.sdf-field.use-roughness-gated-specular True
-```
-
-### Shiny metal (polished)
-
-```bash
-sdf-train neus-facto --vis viewer sdfstudio-data --data YOUR_DATA \
-  --pipeline.model.sdf-field.use-diffuse-color True \
-  --pipeline.model.sdf-field.use-specular-tint True \
-  --pipeline.model.sdf-field.use-reflections True \
-  --pipeline.model.sdf-field.use-n-dot-v True
-```
-
-### Matte / brushed metal
-
-```bash
-sdf-train neus-facto --vis viewer sdfstudio-data --data YOUR_DATA \
-  --pipeline.model.sdf-field.use-diffuse-color True \
-  --pipeline.model.sdf-field.use-specular-tint True \
-  --pipeline.model.sdf-field.use-reflections True \
-  --pipeline.model.sdf-field.use-n-dot-v True \
-  --pipeline.model.sdf-field.enable-pred-roughness True \
-  --pipeline.model.sdf-field.use-roughness-gated-specular True
-```
-
-### Mixed metal (matte + polished accents)
-
-```bash
-sdf-train neus-facto --vis viewer sdfstudio-data --data YOUR_DATA \
-  --pipeline.model.sdf-field.use-diffuse-color True \
-  --pipeline.model.sdf-field.use-specular-tint True \
-  --pipeline.model.sdf-field.use-reflections True \
-  --pipeline.model.sdf-field.use-n-dot-v True \
-  --pipeline.model.sdf-field.enable-pred-roughness True \
-  --pipeline.model.sdf-field.use-roughness-in-color-mlp True \
-  --pipeline.model.sdf-field.use-roughness-gated-specular True \
-  --pipeline.model.sdf-field.learned-specular-scale True
-```
-
-### Auxiliary losses / regularizers (optional add-ons)
-
-These are scene-dependent. Start small and only add what addresses a failure mode you actually see.
-
-- Orientation (Ref-NeRF-style; helps flipped/noisy normals): `--pipeline.model.orientation-loss-mult 1e-4`
-- Distortion (Mip-NeRF 360-style; helps “double walls” / floaters): `--pipeline.model.distortion-loss-mult 1e-3`
-- Roughness sparsity (can collapse roughness→0; see warnings in `docs/sdfstudio-methods.md`): `--pipeline.model.roughness-sparsity-loss-mult 1e-4`
-- Geo-NeuS patch warping (multi-view consistency): `--pipeline.model.patch-warp-loss-mult 0.1 --pipeline.model.patch-size 11 --pipeline.model.topk 4`
-- Monocular priors (when you have precomputed mono depth/normals): `--pipeline.model.mono-depth-loss-mult ... --pipeline.model.mono-normal-loss-mult ...`
-- RGB-D (when you have sensor depth): `--pipeline.model.sensor-depth-l1-loss-mult ...` (and freespace/SDF variants)
-- Sparse SfM points (when reliable): `--pipeline.model.sparse-points-sdf-loss-mult ...`
+- 20k steps instead of 10k: `--trainer.max-num-iterations 20001 --optimizers.fields.scheduler.max-steps 20000 --optimizers.field-background.scheduler.max-steps 20000`
+- Data on a plain background instead of photos: `--pipeline.model.background cutout`
+- A monocular normal prior (`scripts/datasets/mono_priors.py normals DATA --model moge3` first): `--pipeline.model.mono-normal-loss-mult 0.064 --pipeline.model.mono-normal-decay-end 5000`
+- Roughness from an intrinsic-image prior (`scripts/datasets/mono_priors.py iid DATA` first): `--pipeline.model.iid-priors roughness`
+- Traced ambient occlusion for the material maps (costs fine detail on some scenes): `--pipeline.model.pbr-occlusion True`
+- Blown highlights on glossy objects: `--pipeline.model.rgb-clip-level 0.98`
 
 ## NeuS-facto on the heritage dataset
 
