@@ -73,5 +73,10 @@ sdf-train neus-facto sdfstudio-data --data <path>
    not that it reconstructs better. Measure the change with mini-mesh's benchmark, on the scenes its
    [Choosing scenes](https://github.com/hummat/mini-mesh/blob/main/docs/benchmark.md#choosing-scenes)
    section picks for it.
+5. **Finished options ship opt-in**: a reconstruction option with a stated motivation (a paper, or a
+   measured failure it targets), unit tests and a benchmark screen merges into main even when the
+   screen showed no gain. It defaults off, and `docs/sdfstudio-methods.md` gives the flag, the
+   motivation and the measured result (scenes, steps, change). Half-built or unmotivated code does
+   not merge.
 
 If `uv run` fails (sandbox/offline): fall back to `.venv/bin/*` or set `UV_CACHE_DIR=$PWD/.uv-cache`.
