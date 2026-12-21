@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import torch
+from rich.console import Console
 from torch import Tensor as TensorType
 from torch.nn import Parameter
 from torchmetrics.functional.image import structural_similarity_index_measure
@@ -32,6 +33,9 @@ from torchmetrics.image import PeakSignalNoiseRatio
 from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 
 from sdfstudio.cameras.rays import RayBundle, RaySamples
+from sdfstudio.data.datamanagers.base_datamanager import FlexibleDataManager
+from sdfstudio.data.datasets.base_dataset import InputDataset
+from sdfstudio.engine.callbacks import TrainingCallback, TrainingCallbackAttributes, TrainingCallbackLocation
 from sdfstudio.field_components.encodings import NeRFEncoding
 from sdfstudio.field_components.field_heads import FieldHeadNames
 from sdfstudio.field_components.spatial_distortions import SceneContraction
@@ -54,7 +58,12 @@ from sdfstudio.model_components.losses import (
     monosdf_normal_loss,
     orientation_loss,
 )
-from sdfstudio.model_components.patch_warping import PatchWarping
+from sdfstudio.model_components.patch_warping import (
+    PatchWarping,
+    PatchWarpViews,
+    RayPatchWarping,
+    get_intersection_points,
+)
 from sdfstudio.model_components.ray_samplers import LinearDisparitySampler
 from sdfstudio.model_components.renderers import (
     AccumulationRenderer,
@@ -71,6 +80,8 @@ from sdfstudio.model_components.scene_colliders import (
 from sdfstudio.models.base_model import Model, ModelConfig
 from sdfstudio.utils import colormaps
 from sdfstudio.utils.colors import get_color
+
+CONSOLE = Console(width=120)
 
 
 @dataclass
@@ -109,6 +120,15 @@ class SurfaceModelConfig(ModelConfig):
     """Threshold for minimal patch variance"""
     topk: int = 4
     """Number of minimal patch consistency selected for training"""
+    patch_warp_num_sources: int = 6
+    """Source views per training image when a batch holds rays from many images (VanillaDataManager); the loss
+    keeps the topk best of them per patch. `select_source_views` states how they are picked."""
+    patch_warp_start_step: int = 2000
+    """Step from which the multi-view loss applies to batches of rays from many images: NCC between patches warped
+    through a surface that has not formed yet is noise (NeuralWarp starts from a converged VolSDF)."""
+    patch_warp_max_rays: int = 0
+    """Most rays per batch, of those that hit the surface, the multi-view loss uses on batches of rays from many
+    images (a random subset); 0 uses them all."""
     sensor_depth_truncation: float = 0.015
     """Sensor depth trunction, default value is 0.015 which means 5cm with a rough scale value 0.3 (0.015 = 0.05 * 0.3)"""
     sensor_depth_l1_loss_mult: float = 0.0
@@ -301,6 +321,13 @@ class SurfaceModel(Model):
             patch_size=self.config.patch_size,
             valid_angle_thres=self.config.patch_warp_angle_thres,
         )
+        self.ray_patch_warping = RayPatchWarping(
+            patch_size=self.config.patch_size,
+            valid_angle_thres=self.config.patch_warp_angle_thres,
+        )
+        # set by get_training_callbacks for datamanagers that mix images in a batch
+        self.patch_warp_views: PatchWarpViews | None = None
+        self.patch_warp_active = False
 
         # losses
         if self.config.rgb_loss_type == "RelativeL1":
@@ -327,6 +354,61 @@ class SurfaceModel(Model):
         self.psnr = PeakSignalNoiseRatio(data_range=1.0)
         self.ssim = structural_similarity_index_measure
         self.lpips = LearnedPerceptualImagePatchSimilarity()
+
+    def get_training_callbacks(
+        self, training_callback_attributes: TrainingCallbackAttributes
+    ) -> list[TrainingCallback]:
+        callbacks = super().get_training_callbacks(training_callback_attributes)
+        assert training_callback_attributes.pipeline is not None
+        datamanager = training_callback_attributes.pipeline.datamanager
+        # FlexibleDataManager brings its own source images and the model warps them in get_outputs_flexible
+        if self.config.patch_warp_loss_mult > 0.0 and not isinstance(datamanager, FlexibleDataManager):
+            if self.config.topk > self.config.patch_warp_num_sources:
+                raise ValueError(
+                    f"topk ({self.config.topk}) exceeds patch_warp_num_sources ({self.config.patch_warp_num_sources})"
+                )
+            self.patch_warp_views = self.load_patch_warp_views(datamanager.train_dataset)
+
+            def start_patch_warp(step: int):
+                self.patch_warp_active = step >= self.config.patch_warp_start_step
+
+            callbacks.append(
+                TrainingCallback(
+                    where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
+                    update_every_num_iters=1,
+                    func=start_patch_warp,
+                )
+            )
+        return callbacks
+
+    def load_patch_warp_views(self, dataset: InputDataset) -> PatchWarpViews:
+        """The grayscale training images on the model's device, with their cameras and source views."""
+        images = torch.stack([dataset.get_image(i).mean(dim=-1) for i in range(len(dataset))]).to(self.device)
+        views = PatchWarpViews.from_cameras(dataset.cameras, images, self.config.patch_warp_num_sources)
+        CONSOLE.print(
+            f"Patch warping: {len(images)} grayscale images {tuple(images.shape[1:])} "
+            f"({images.numel() * images.element_size() / 2**20:.0f} MiB), {views.sources.shape[1]} source views each"
+        )
+        return views
+
+    def get_ray_patch_loss(self, outputs: dict, pixels: TensorType) -> TensorType:
+        """Multi-view NCC loss of a batch of rays from many images with (image, y, x) PIXELS [R, 3]."""
+        assert self.patch_warp_views is not None
+        field_outputs = outputs["field_outputs"]
+        with torch.autocast(device_type=self.device.type, enabled=False):
+            pixels = pixels.to(self.device)
+            points, normals, hit = get_intersection_points(
+                outputs["ray_samples"],
+                field_outputs[FieldHeadNames.SDF].float(),
+                field_outputs[FieldHeadNames.NORMAL].float(),
+                self.ray_patch_warping.patch_inside(pixels, self.patch_warp_views),
+            )
+            pixels = pixels[hit]
+            if 0 < self.config.patch_warp_max_rays < len(pixels):
+                keep = torch.randperm(len(pixels), device=pixels.device)[: self.config.patch_warp_max_rays]
+                points, normals, pixels = points[keep], normals[keep], pixels[keep]
+            patches, valid = self.ray_patch_warping(points, normals, pixels, self.patch_warp_views)
+            return self.patch_loss(patches, valid)
 
     def get_param_groups(self) -> dict[str, list[Parameter]]:
         param_groups = {}
@@ -620,6 +702,10 @@ class SurfaceModel(Model):
 
                 loss_dict["patch_loss"] = (
                     self.patch_loss(patches, patches_valid_mask) * self.config.patch_warp_loss_mult
+                )
+            elif self.patch_warp_active:
+                loss_dict["patch_loss"] = (
+                    self.get_ray_patch_loss(outputs, batch["indices"]) * self.config.patch_warp_loss_mult
                 )
 
             # sparse points sdf loss
