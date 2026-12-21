@@ -105,6 +105,16 @@ The file `pairs.txt` is used for the multi-view photometric consistency loss and
 ...
 ```
 
+## Centering
+
+The scene box in `meta_data.json` is centred at the origin, so the object should be too. If it is not, let the dataparser move it there:
+
+```bash
+sdf-train neus sdfstudio-data --data YOUR_DATA --center-method focus
+```
+
+`focus` puts the point closest to all optical axes at the origin, which suits captures of a single object that the cameras look at. The point is printed, and a mesh extracted from such a run lies in the moved frame. The default, `poses`, centres on the mean camera position, but only together with `--auto-orient True`; without it the poses are used as they are.
+
 # Existing datasets
 
 We adapted the datasets used in MonoSDF to the SDFStudio format. They can be downloaded as follows:

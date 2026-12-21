@@ -158,8 +158,16 @@ class SDFStudioDataParserConfig(DataParserConfig):
     # """How much to downscale images. If not set, images are chosen such that the max dimension is <1600px."""
     orientation_method: Literal["up", "none"] = "up"
     """The method to use for orientation."""
+    center_method: Literal["poses", "focus", "none"] = "poses"
+    """Which point becomes the origin.
+
+    - "poses": the mean camera position, only under `auto_orient`; without it the poses stay as they are.
+    - "focus": the point closest to the cameras' optical axes, with or without `auto_orient`. For captures of one
+      object that the cameras look at; the scene box keeps its extent around the new origin.
+    - "none": the origin of the data.
+    """
     center_poses: bool = False
-    """Whether to center the poses."""
+    """Has no effect; use `center_method`."""
     auto_scale_poses: bool = False
     """Whether to automatically scale the poses to fit in +/- 1 bounding box."""
     load_pairs: bool = False
@@ -304,16 +312,22 @@ class SDFStudio(DataParser):
         # Convert from COLMAP's/OPENCV's camera coordinate system to sdfstudio
         camera_to_worlds[:, 0:3, 1:3] *= -1
 
-        if self.config.auto_orient:
-            if "orientation_override" in meta:
+        if self.config.auto_orient or self.config.center_method == "focus":
+            if not self.config.auto_orient:
+                orientation_method = "none"
+            elif "orientation_override" in meta:
                 orientation_method = meta["orientation_override"]
                 CONSOLE.log(f"[yellow] Dataset is overriding orientation method to {orientation_method}")
             else:
                 orientation_method = self.config.orientation_method
 
             camera_to_worlds, transform = camera_utils.auto_orient_and_center_poses(
-                camera_to_worlds, method=orientation_method
+                camera_to_worlds, method=orientation_method, center_method=self.config.center_method
             )
+            if self.config.center_method == "focus":
+                focus = -transform[:3, :3].T @ transform[:3, 3]
+                CONSOLE.log(f"Centering the scene on the cameras' focus, {focus.tolist()} in the data's frame")
+            sfm_points = [points @ transform[:3, :3].T + transform[:3, 3] for points in sfm_points]
 
             # we should also transform normal accordingly
             normal_images_aligned = []
@@ -331,6 +345,7 @@ class SDFStudio(DataParser):
         scale_factor *= self.config.scale_factor
 
         camera_to_worlds[:, :3, 3] *= scale_factor
+        sfm_points = [points * scale_factor for points in sfm_points]
 
         # scene box from meta data
         meta_scene_box = meta["scene_box"]
