@@ -18,12 +18,18 @@ from __future__ import annotations
 Code for sampling pixels.
 """
 
+import math
 import random
 
 import torch
 import torch.nn.functional as F
 
 from sdfstudio.utils.images import BasicImages
+
+# Error-weighted sampling pools the colour error over square cells of ERROR_CELL pixels: a 10k-step run
+# hits a single object pixel only a few times, too rarely to rank pixels by their own error.
+ERROR_CELL = 8
+ERROR_DECAY = 0.1  # weight of a cell's newest mean error in its running error
 
 
 def collate_image_dataset_batch(
@@ -176,17 +182,34 @@ class PixelSampler:  # pylint: disable=too-few-public-methods
         fg_fraction: share of each batch drawn from the foreground ('fg_mask') and a band around it; the rest
             is uniform over the images, so the mask loss still sees empty space. 0 samples uniformly.
         fg_band: width of that band as a share of the image's longer side; the silhouette lives there.
+        error_fraction: share of those foreground rays drawn from the band's cells in proportion to each cell's
+            running colour error (see record_error) instead of uniformly; cells not yet hit come first. 0 keeps
+            the foreground rays uniform over the band.
     """
 
     def __init__(
-        self, num_rays_per_batch: int, keep_full_image: bool = False, fg_fraction: float = 0.0, fg_band: float = 0.0
+        self,
+        num_rays_per_batch: int,
+        keep_full_image: bool = False,
+        fg_fraction: float = 0.0,
+        fg_band: float = 0.0,
+        error_fraction: float = 0.0,
     ) -> None:
+        if error_fraction > 0 and fg_fraction == 0:
+            raise ValueError("Error-weighted sampling draws from the foreground band: it needs fg_fraction > 0.")
         self.num_rays_per_batch = num_rays_per_batch
         self.keep_full_image = keep_full_image
         self.fg_fraction = fg_fraction
         self.fg_band = fg_band
+        self.error_fraction = error_fraction
         self._fg_source: torch.Tensor | None = None  # the fg_mask the cached pixels were computed from
         self._fg_pixels: torch.Tensor | None = None
+        # Error state of the current image batch, on the fg_mask's device: running colour error and whether
+        # it was measured, per cell; the cells of the foreground band; the cell of each ray of the last batch.
+        self._error: torch.Tensor | None = None
+        self._seen: torch.Tensor | None = None
+        self._fg_cells: torch.Tensor | None = None
+        self._last_cells: torch.Tensor | None = None
 
     def _foreground_pixels(self, fg_mask: torch.Tensor, device: torch.device) -> torch.Tensor:
         """Flat (image * H * W + y * W + x) indices on DEVICE of the pixels within fg_band of the foreground
@@ -208,6 +231,39 @@ class PixelSampler:  # pylint: disable=too-few-public-methods
         assert self._fg_pixels is not None
         return self._fg_pixels
 
+    @staticmethod
+    def _cells(flat: torch.Tensor, height: int, width: int) -> torch.Tensor:
+        """Flat cell index (image * rows * columns + row * columns + column) of each flat pixel index."""
+        rows, columns = math.ceil(height / ERROR_CELL), math.ceil(width / ERROR_CELL)
+        y, x = flat % (height * width) // width, flat % width
+        return (flat // (height * width) * rows + y // ERROR_CELL) * columns + x // ERROR_CELL
+
+    def _error_pixels(self, num: int, height: int, width: int) -> torch.Tensor:
+        """NUM flat pixel indices: a foreground-band cell drawn in proportion to its running error (1, the
+        largest L1 colour error, until it is measured), then a uniform pixel of the cell's part inside the
+        image."""
+        assert self._error is not None and self._seen is not None and self._fg_cells is not None
+        weight = torch.where(self._seen[self._fg_cells], self._error[self._fg_cells], 1.0)
+        cell = self._fg_cells[torch.multinomial(weight, num, replacement=True)]
+        rows, columns = math.ceil(height / ERROR_CELL), math.ceil(width / ERROR_CELL)
+        image, rest = cell // (rows * columns), cell % (rows * columns)
+        top, left = rest // columns * ERROR_CELL, rest % columns * ERROR_CELL
+        y = top + (torch.rand(num, device=cell.device) * (height - top).clamp(max=ERROR_CELL)).long()
+        x = left + (torch.rand(num, device=cell.device) * (width - left).clamp(max=ERROR_CELL)).long()
+        return image * height * width + y * width + x
+
+    def record_error(self, error: torch.Tensor) -> None:
+        """Fold ERROR, the colour error of each ray of the last sampled batch in sampling order, into the
+        running error of the rays' cells. A cell's first measurement replaces its prior."""
+        assert self._last_cells is not None and self._error is not None and self._seen is not None
+        assert error.shape == self._last_cells.shape, (error.shape, self._last_cells.shape)
+        cells, inverse = torch.unique(self._last_cells, return_inverse=True)
+        error = error.detach().float().to(cells.device)
+        mean = torch.zeros(len(cells), device=cells.device).index_add_(0, inverse, error)
+        mean /= torch.bincount(inverse, minlength=len(cells))
+        self._error[cells] = torch.where(self._seen[cells], torch.lerp(self._error[cells], mean, ERROR_DECAY), mean)
+        self._seen[cells] = True
+
     def _weighted_indices(self, batch: dict) -> torch.Tensor:
         """(image, y, x) of num_rays_per_batch pixels, fg_fraction of them from the foreground band and the
         rest uniform over the images."""
@@ -217,14 +273,26 @@ class PixelSampler:  # pylint: disable=too-few-public-methods
         # the indices index every key, so they live with the image, which the dataloader may keep on the CPU
         # while it moves the masks to the GPU
         device = batch["image"].device
+        new_images = self._fg_source is not batch["fg_mask"]
         foreground = self._foreground_pixels(batch["fg_mask"], device)
         num_fg = round(self.fg_fraction * self.num_rays_per_batch)
-        flat = torch.cat(
-            [
-                foreground[torch.randint(len(foreground), (num_fg,), device=device)].long(),
-                torch.randint(num_images * height * width, (self.num_rays_per_batch - num_fg,), device=device),
-            ]
-        )
+        num_error = round(self.error_fraction * num_fg)
+        flat = [
+            foreground[torch.randint(len(foreground), (num_fg - num_error,), device=device)].long(),
+            torch.randint(num_images * height * width, (self.num_rays_per_batch - num_fg,), device=device),
+        ]
+        if self.error_fraction > 0:
+            error_device = batch["fg_mask"].device
+            if new_images:  # errors belong to the images they were measured on
+                rows, columns = math.ceil(height / ERROR_CELL), math.ceil(width / ERROR_CELL)
+                self._error = torch.zeros(num_images * rows * columns, device=error_device)
+                self._seen = torch.zeros(num_images * rows * columns, dtype=torch.bool, device=error_device)
+                self._fg_cells = torch.unique(self._cells(foreground.to(error_device).long(), height, width))
+                assert len(self._fg_cells) <= 2**24, "torch.multinomial draws from at most 2^24 cells"
+            flat.insert(1, self._error_pixels(num_error, height, width).to(device))
+        flat = torch.cat(flat)
+        if self.error_fraction > 0:
+            self._last_cells = self._cells(flat.to(batch["fg_mask"].device), height, width)
         return torch.stack([flat // (height * width), flat % (height * width) // width, flat % width], dim=-1)
 
     def set_num_rays_per_batch(self, num_rays_per_batch: int):

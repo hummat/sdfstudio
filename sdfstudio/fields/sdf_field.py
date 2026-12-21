@@ -21,7 +21,7 @@ Field for compound nerf model, adds scene contraction and image embeddings to in
 import math
 import warnings
 from dataclasses import dataclass, field
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 import numpy as np
 import torch
@@ -59,6 +59,14 @@ except (ImportError, ModuleNotFoundError, OSError) as e:
         RuntimeWarning,
         stacklevel=2,
     )
+
+
+def active_hash_levels(step: int, level_init: int, steps_per_level: int) -> int:
+    """Hash grid levels a coarse-to-fine schedule has switched on at a training step (Neuralangelo's rule).
+
+    Level ``l`` switches on at step ``(l - 1) * steps_per_level``; the first ``level_init`` are on from the start,
+    so a grid of ``n`` levels is complete at step ``(n - 1) * steps_per_level`` whatever ``level_init`` is."""
+    return max(step // steps_per_level + 1, level_init)
 
 
 class LaplaceDensity(nn.Module):  # alpha * Laplace(loc=0, scale=beta).cdf(-sdf)
@@ -542,6 +550,31 @@ class SDFField(Field):
     def update_mask(self, level: int):
         self.hash_encoding_mask[:] = 1.0
         self.hash_encoding_mask[level * self.features_per_level :] = 0
+
+    def save_hash_level_mask(self, level: int) -> None:
+        """Starts the hash grid at ``level`` levels and saves the mask with the checkpoint, so a run that stops
+        before its last level is evaluated and exported with the levels it trained."""
+        if self.config.encoding_type != "hash":
+            raise ValueError(f"coarse-to-fine levels need encoding_type 'hash', not {self.config.encoding_type!r}")
+        mask = self.hash_encoding_mask
+        del self.hash_encoding_mask
+        self.register_buffer("hash_encoding_mask", mask)
+        self.update_mask(level)
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        key = prefix + "hash_encoding_mask"
+        if "hash_encoding_mask" in self._buffers and key not in state_dict:
+            # a checkpoint from before the mask was saved: its run ended with every level on
+            state_dict[key] = torch.ones_like(self.hash_encoding_mask)
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
+    def encoding_param_groups(self, encoding_lr: float) -> list[dict[str, Any]]:
+        """The field's parameters as two optimizer groups: the grid encoding at ``encoding_lr`` and the rest (MLPs,
+        density, appearance) at the optimizer's own rate. Schedulers scale both groups by the same factor."""
+        encoding = list(self.encoding.parameters())
+        encoding_ids = {id(p) for p in encoding}
+        rest = [p for p in self.parameters() if id(p) not in encoding_ids]
+        return [{"params": rest}, {"params": encoding, "lr": encoding_lr}]
 
     def forward_geonetwork(self, inputs):
         """forward the geonetwork"""

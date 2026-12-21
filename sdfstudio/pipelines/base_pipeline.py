@@ -33,7 +33,6 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 from torch import nn
-from torch.nn import Parameter
 from torch.nn.parallel import DistributedDataParallel as DDP
 from typing_extensions import Literal
 
@@ -45,6 +44,7 @@ from sdfstudio.data.datamanagers.base_datamanager import (
     VanillaDataManagerConfig,
 )
 from sdfstudio.engine.callbacks import TrainingCallback, TrainingCallbackAttributes
+from sdfstudio.engine.optimizers import ParamGroups
 from sdfstudio.models.base_model import Model, ModelConfig
 from sdfstudio.utils import profiler
 from sdfstudio.utils.images import BasicImages
@@ -172,7 +172,7 @@ class Pipeline(nn.Module):
     ) -> list[TrainingCallback]:
         """Returns the training callbacks from both the Dataloader and the Model."""
 
-    def get_param_groups(self) -> dict[str, list[Parameter]]:
+    def get_param_groups(self) -> ParamGroups:
         """Get the param groups for the pipeline.
 
         Returns:
@@ -264,6 +264,9 @@ class VanillaPipeline(Pipeline):
         """
         ray_bundle, batch = self.datamanager.next_train(step)
         model_outputs = self._model(ray_bundle)
+        if self.config.datamanager.train_error_sample_fraction > 0:
+            image = batch["image"].to(model_outputs["rgb"].device)
+            self.datamanager.train_pixel_sampler.record_error((model_outputs["rgb"] - image).abs().mean(dim=-1))
         metrics_dict = self.model.get_metrics_dict(model_outputs, batch)
 
         camera_opt_param_group = self.config.datamanager.camera_optimizer.param_group
@@ -462,7 +465,7 @@ class VanillaPipeline(Pipeline):
         callbacks = datamanager_callbacks + model_callbacks
         return callbacks
 
-    def get_param_groups(self) -> dict[str, list[Parameter]]:
+    def get_param_groups(self) -> ParamGroups:
         """Get the param groups for the pipeline.
 
         Returns:

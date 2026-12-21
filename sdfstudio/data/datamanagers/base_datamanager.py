@@ -277,6 +277,10 @@ class VanillaDataManagerConfig(InstantiateConfig):
     part of the frame."""
     train_fg_sample_band: float = 0.02
     """Width of that band around the foreground, as a share of the image's longer side."""
+    train_error_sample_fraction: float = 0.0
+    """Share of the foreground rays drawn from 8x8-pixel cells of the band in proportion to each cell's running
+    colour error, so rays gather where the fit is still poor (edges, fine relief); the rest stay uniform over the
+    band. Needs train_fg_sample_fraction > 0. 0 keeps the foreground rays uniform."""
     eval_num_rays_per_batch: int = 1024
     """Number of rays per batch to use per eval iteration."""
     eval_num_images_to_sample_from: int = -1
@@ -391,6 +395,7 @@ class VanillaDataManager(DataManager):  # pylint: disable=abstract-method
             self.config.train_num_rays_per_batch,
             fg_fraction=self.config.train_fg_sample_fraction,
             fg_band=self.config.train_fg_sample_band,
+            error_fraction=self.config.train_error_sample_fraction,
         )
         self.train_camera_optimizer = self.config.camera_optimizer.setup(
             num_cameras=self.train_dataset.cameras.size, device=self.device
