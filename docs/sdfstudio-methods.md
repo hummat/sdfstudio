@@ -33,6 +33,7 @@ The table below summarizes all methods exposed via `sdf-train` / `method_configs
 | `geo-neus` | `sdfstudio/models/neus.py` | [Geo-NeuS](https://arxiv.org/abs/2205.15848) |
 | `mono-neus` | `sdfstudio/models/neus.py` | MonoSDF-style monocular cues on [NeuS](https://arxiv.org/abs/2106.10689) |
 | `neus` | `sdfstudio/models/neus.py` | [NeuS](https://arxiv.org/abs/2106.10689) |
+| `neus-grid` | `sdfstudio/models/neus.py` | NeuS on a hash grid, the fork's measured recipe for object captures (no separate paper) |
 | `unisurf` | `sdfstudio/models/unisurf.py` | [UniSurf](https://arxiv.org/abs/2104.10078) |
 | `mono-unisurf` | `sdfstudio/models/unisurf.py` | MonoSDF-style monocular cues on UniSurf (no separate paper) |
 | `geo-unisurf` | `sdfstudio/models/unisurf.py` | Geo-NeuS-style patch warping on UniSurf (no separate paper) |
@@ -136,6 +137,48 @@ NeuS-facto is inspired by [nerfacto](https://github.com/nerfstudio-project/nerfs
 sdf-train neus-facto --pipeline.model.sdf-field.inside-outside False sdfstudio-data --data data/dtu/scan65
 ```
 
+## NeuS-grid
+
+NeuS-grid is NeuS on a multi-resolution hash grid, tuned for object captures (a figure or product photographed all
+around, with masks and an object bound in `transforms.json`). It is the recipe that won the fork's geometry
+benchmarks; [Opt-in Training Options](#opt-in-training-options) lists what it was measured against.
+
+```
+sdf-train neus-grid nerfstudio-data --data data/my-object
+```
+
+What it sets on top of `neus`:
+
+- Field: hash grid (16 levels, 2^19 entries, resolution 16 to 2048) plus positional encoding, SDF and colour MLPs of
+  2 x 256, geometry features 256, `bias` 0.1, `beta-init` 0.3, a 16-dim appearance embedding (averaged at
+  inference), and a background MLP behind the object.
+- Training: 10k steps, 2048 rays per batch with 0.75 of them drawn from the object's mask, `anneal-end` 5000,
+  eikonal weight 0.1, mixed precision, camera optimiser off, evaluation at full resolution.
+- Optimisers: AdamW (weight decay 0.01) at 1e-2 for fields and background, warmup 500 steps, cosine decay to the
+  last step.
+
+For a longer run, raise `--max-num-iterations` together with `--optimizers.fields.scheduler.max-steps` and
+`--optimizers.field-background.scheduler.max-steps`: 20k steps gained F@0.1 / F@0.05 +0.017 / +0.031 over 10k on 4 of
+4 scenes.
+
+### Flag reference
+
+The choices below replace the fork's older per-idea flags (see the changelog for the mapping). All of them work on
+every surface model, not only `neus-grid`.
+
+| Flag | Values (default on `neus-grid`) | What it does |
+| --- | --- | --- |
+| `--pipeline.model.sdf-field.appearance` | `radiance`, `reflective`, `pbr` (`pbr`) | How the field turns geometry features into colour; see [Appearance](#2-appearance). Other methods default to `radiance`. |
+| `--pipeline.model.background` | `cutout`, `photo` (`photo`) | `cutout`: the object on a plain background, mask loss on (0.01). `photo`: the unmasked photo; a background model renders it behind the object and the mask loss is off. See [Background](#background). |
+| `--pipeline.model.fg-mask-loss-mult` | float (unset) | Overrides the mask-loss weight that `background` implies. |
+| `--pipeline.model.iid-priors` | `none`, `roughness`, `all` (`none`) | Intrinsic-image priors from `iid_path`; see [Intrinsic-Image Priors](#intrinsic-image-priors). |
+| `--pipeline.model.iid-loss-mult` | float (0.1) | Weight of each enabled prior. |
+| `--pipeline.model.mono-normal-loss-mult` | float (0) | Monocular normal prior; see [Normal Priors for Object Captures](#normal-priors-for-object-captures). |
+| `--pipeline.model.mono-normal-decay-end` | int (0) | Step at which the normal prior's weight has fallen linearly to 0; 0 keeps it constant. |
+| `--pipeline.model.pbr-occlusion` | bool (False) | Traced occlusion under `pbr`; see [Traced Occlusion on NeuS](#traced-occlusion-on-neus). |
+| `--pipeline.model.rgb-clip-level` | float (unset) | Clipped-highlight RGB loss; see [RGB Loss](#rgb-loss). |
+| `--pipeline.datamanager.train-fg-sample-fraction` | float (0.75) | Share of each batch drawn from the object's mask. |
+
 ## NeuralReconW
 
 [NeuralReconW](https://github.com/zju3dv/NeuralRecon-W) is specifically designed for heritage scenes and hence can only be applied to these scenes. Specifically, it uses sparse point clouds from colmap to create a coarse occupancy grid. Using this occupancy grid, the near and far plane for each ray can be determined. Points are sampled uniformly along the ray within the near and far plane. Further, NeuralReconW also uses surface guided sampling, by sampling points in a small range around the predicted surface. To speed up sampling, it uses a high-resolution grid to cache the SDF field such that no network queries are required to find the surface intersection. The SDF cache is regularly updated during training (every 5K iterations). To train a NeuralReconW model on the DTU dataset, run the following command:
@@ -205,99 +248,45 @@ glossy materials, noisy poses). It is intentionally high level; see method paper
 
 ### 1. Fix Poses Before Anything Else
 
-If Structure-from-Motion (SfM) poses are wrong, geometry will be wrong regardless of BRDF settings.
+If Structure-from-Motion (SfM) poses are wrong, geometry will be wrong regardless of appearance settings. Use a
+stronger SfM pipeline (e.g. exhaustive matching, Glomap, HLoc, VGGSfM) appropriate for your data.
 
-- Use a stronger SfM pipeline (e.g. exhaustive matching, Glomap, HLoc, VGGSfM) appropriate for your data.
-- Where available, enable camera optimization in the SDFStudio config to refine poses during training, e.g.:
+Keep the camera optimiser off (`--pipeline.datamanager.camera-optimizer.mode off`, the default). On the grid recipe,
+`SO3xR3` refinement cost 0.18 to 0.25 F@0.1 when started from exact poses, and it made SfM poses worse rather than
+better.
 
-```bash
-sdf-train neus sdfstudio-data --data YOUR_DATA \
-  --pipeline.datamanager.camera-optimizer.mode SO3xR3 \
-  --pipeline.datamanager.camera-optimizer.optimizer.lr 1e-4 \
-  --pipeline.datamanager.camera-optimizer.scheduler.lr-final 1e-5 \
-  --pipeline.datamanager.camera-optimizer.scheduler.max-steps 5000
-```
+### 2. Appearance
 
-### 2. Robust BRDF Settings for SDF Fields
+`--pipeline.model.sdf-field.appearance` chooses how the field turns geometry features into colour. Every value but
+`radiance` also renders `diffuse`, the base colour in sRGB, which the texture export writes and the
+[intrinsic-image priors](#intrinsic-image-priors) supervise.
 
-For SDF-based methods (`neus`, `neus-facto`, `volsdf`, `geo-neus`, etc.), the following `SDFFieldConfig` flags
-improve geometry on reflective or weakly textured surfaces by giving the color MLP better cues.
+- `radiance` (the default on every method but `neus-grid`): one view-dependent colour MLP over position, view
+  direction, normal, geometry features and the appearance embedding.
+- `reflective`: a Ref-NeRF-style split. A diffuse head on the geometry features gives the base colour; a specular MLP
+  sees the view and reflection directions blended by a predicted roughness, n.v and the appearance embedding, but no
+  geometry features, so spatial colour has to go through the base colour. Also renders `specular` and `roughness`.
+- `pbr` (the default on `neus-grid`): a metallic-roughness material (base colour, roughness, metallic) lit by one
+  learned environment light with split-sum image-based lighting. Renders `diffuse`, `roughness`, `metallic` and
+  `specular`; texture export writes the base colour, and roughness and metallic into the ORM map. Two options keep
+  lighting out of the base colour: `--pipeline.model.pbr-occlusion` (see
+  [Traced Occlusion on NeuS](#traced-occlusion-on-neus)) and `--pipeline.model.rgb-clip-level` (see
+  [RGB Loss](#rgb-loss)).
 
-#### BRDF Flag Reference
+Measured on `neus-grid` at 10k steps (seed 42), F@0.1 / F@0.05 on the ground-truth surface the cameras see, against
+the same recipe with `pbr`:
 
-All flags are set via `--pipeline.model.sdf-field.<flag-name>`.
+| appearance | tarian | warrior-horseback | c3po | steel thermos |
+| --- | --- | --- | --- | --- |
+| `radiance` | -0.003 / +0.001 | +0.007 / +0.012 | | breaks: normal consistency 0.974 to 0.914, accuracy p90 0.03 to 2.7 mm |
+| `reflective` | -0.011 / -0.026 | +0.005 / +0.014 | tie | tie |
 
-| Flag | Default | Description |
-|------|---------|-------------|
-| `use-diffuse-color` | False | Separates view-independent diffuse (albedo) from view-dependent specular. Adds a diffuse head that sees only geometry features. |
-| `use-specular-tint` | False | Learns RGB tint for specular component. Needed for colored reflections (metals). Plastic/dielectric should leave this off. |
-| `use-reflections` | False | Encodes reflection direction (not just view direction) for the color MLP. Improves specular highlight placement. |
-| `use-n-dot-v` | False | Provides cos(angle) between normal and view as explicit input. Helps with Fresnel-like rim effects. Cheap, almost always beneficial. |
-| `enable-pred-roughness` | False | Predicts per-point roughness in [0,1]. Used to blend view/reflection encodings (rough=view, smooth=reflection). |
-| `roughness-blend-space` | "encoding" | How to blend view/reflection when roughness is enabled. "encoding" blends encoded features; "direction" blends raw directions then encodes. |
-| `use-roughness-in-color-mlp` | False | Pass roughness as extra input to color MLP. Useful for mixed-material scenes where specular behavior varies. |
-| `use-fresnel-term` | False | Computes Schlick Fresnel and passes to color MLP. Alternative to `use-n-dot-v` with more physical basis. |
-| `specular-exclude-geo-features` | False | Removes geometry features from specular MLP input. Forces specular to be purely view-dependent; all spatial color goes through diffuse. |
-| `use-roughness-gated-specular` | False | Multiplies specular by (1 - roughness). Rough surfaces get less specular contribution. Requires `enable-pred-roughness` and `use-diffuse-color`. |
-| `learned-specular-scale` | False | Learns per-point specular intensity instead of fixed 0.5. Requires `use-diffuse-color`. |
-| `color-model` | "mlp" | "pbr" replaces the colour MLP and the flags above with a metallic-roughness material (base colour, roughness, metallic) lit by one learned environment light (split-sum image-based lighting). Texture export then writes the base colour, and roughness and metallic into the ORM map. |
+Radiance ties or gains slightly on matte figures and breaks on polished metal, so `neus-grid` keeps `pbr`. Reflective
+shows no gain beyond seed noise so far and costs fine detail on tarian; a screen on harder scenes (polished metal,
+multi-material, self-occlusion) decides whether it stays. On `neus-facto` with masks, PBR also gave the better base
+colour on most objects (+2.5, +0.4 and +3.0 dB on a cat statue, a gothic statue and a horse statue; +1.6 and +6.2 dB on
+brass goblets and a steel thermos), while radiance won the base colour on a vase and a lighter.
 
-With `color-model pbr`, two model options (`--pipeline.model.<flag-name>`) keep lighting out of the base colour. `pbr-ndf-specular-loss-mult` (neus-facto) is the PBR-NeRF specular loss (Wu et al., CVPR 2025); with this shading it reduces to a penalty on the diffuse lobe, and the paper's settings correspond to about 6e-4 (synthetic) and 1.2e-5 (DTU). `pbr-occlusion` (neus and neus-facto) re-shades each ray's surface point NeRO-style: the SDF is sphere traced along the reflection and a few hemisphere directions, and occluded fractions take light from an indirect-light MLP, so cavities and self-shadowing need no darker base colour. With an object bound, a traced ray stops where the bound ends, since the SDF is not fitted outside it. It follows NeRO (Liu et al., SIGGRAPH 2023) and targets recesses and self-shadowed surface that plain PBR shading can only explain with a darker base colour or dented geometry.
-
-#### Recommended Configurations (Copy/Paste)
-
-The full command recipes (including a few practical “proxy PBR” BRDF flag sets) live in `docs/sdfstudio-examples.md`.
-This page focuses on what each flag does and how the losses behave.
-
-#### Roughness Regularization (Ref-NeRF-style)
-
-When using `enable-pred-roughness`, these regularizers can help the network learn sensible roughness values:
-
-| Loss | Flag | Description | Suggested Value |
-|------|------|-------------|-----------------|
-| Orientation | `--pipeline.model.orientation-loss-mult` | Penalizes backfacing normals on visible surfaces (Ref-NeRF-style). | `1e-4` (start) |
-| Roughness sparsity | `--pipeline.model.roughness-sparsity-loss-mult` | L1 penalty on the *rendered* roughness mean. See warning below. | `0` (default); try `1e-4`–`1e-3` |
-
-**Warning: Roughness sparsity conflicts with roughness gating.**
-
-`roughness-sparsity-loss-mult` should NOT be used with `use-roughness-gated-specular=True` (which most
-recommended configs above use). With roughness gating, the formula is `specular * (1 - roughness)`, so
-roughness=0 means **full** specular. The L1 penalty drives roughness to zero everywhere (satisfies the
-penalty while keeping full specular), collapsing roughness. If you see roughness go to 0 and ORM maps
-turn solid red, this is why.
-
-**When to use each:**
-- `use-roughness-gated-specular=True` (recommended for most scenes): Use orientation loss only. The gating
-  itself provides regularization by giving roughness a structural role.
-- `use-roughness-gated-specular=False` (e.g., metals with `use-specular-tint`): Roughness sparsity loss
-  can help prevent the network from setting roughness=1 everywhere to disable the reflection encoding.
-
-Example for configs using roughness gating (plastic, glossy, mixed):
-
-```bash
---pipeline.model.orientation-loss-mult 1e-4
-```
-
-Example for configs NOT using roughness gating (metals):
-
-```bash
---pipeline.model.orientation-loss-mult 1e-4 \
---pipeline.model.roughness-sparsity-loss-mult 1e-4
-```
-
-Note: Ref-NeRF also uses a roughness smoothness prior (TV loss on roughness). This is not implemented here
-because SDFStudio uses random ray sampling, making spatial neighbor computation non-trivial.
-
-#### Notes
-
-- These flags only affect the *appearance* model; SDF geometry is still learned from color + regularizers, but the
-  gradient signal is often more geometry-friendly when view-dependent effects are properly modeled.
-- `use-n-dot-v` is cheap and generally safe to keep enabled whenever you care about good geometry.
-- `specular-exclude-geo-features` is recommended for scenes with uniform specular behavior (single material). It
-  forces all color variation through the diffuse branch, preventing albedo from leaking into specular.
-- `use-roughness-gated-specular` provides a clean physical prior: rough surfaces should have less specular. This
-  helps the network converge to sensible roughness values. See the Roughness Regularization section for which
-  losses to combine with it.
 
 ### 3. Turn Up Existing Geometry Priors
 
@@ -312,12 +301,6 @@ Before inventing new losses, consider using the priors that already exist in SDF
   --pipeline.model.patch-size 11 \
   --pipeline.model.topk 4
   ```
-
-  Any surface model takes it with the default datamanager too, whose batches mix rays from many images. The model
-  then keeps the grayscale training images on the GPU and warps each ray's patch into the
-  `--pipeline.model.patch-warp-num-sources` (6) views nearest to its own around the scene's focus, starting at step
-  `--pipeline.model.patch-warp-start-step` (2000), once a surface has formed. `--pipeline.model.patch-warp-max-rays`
-  caps the rays per batch it scores. Distortion is ignored: the warp assumes pinhole cameras.
 
 - **Monocular priors (MonoSDF-style)**  
   When you have precomputed mono normals / depth, enable `mono_normal_loss_mult` and/or `mono_depth_loss_mult` to
@@ -364,15 +347,16 @@ The table below summarizes the most common scalar **losses** used across methods
 | --- | --- | --- |
 | `rgb_loss`, `rgb_loss_coarse`, `rgb_loss_fine`, `orgb_loss` | Photometric data term between rendered and ground‑truth RGB (DTO uses `orgb_*`). | Core objective; always enabled. |
 | `eikonal_loss` | Enforces SDF behaviour by penalizing `(‖∇SDF‖−1)²` on sampled points. | `--pipeline.model.eikonal-loss-mult` (SDF methods only). |
-| `curvature_loss` | Penalizes SDF curvature (second derivatives) to suppress wiggly, high‑frequency surfaces. | `--pipeline.model.curvature-loss-multi`, plus schedules in NeuS‑facto / Neuralangelo configs. |
+| `curvature_loss` | Penalizes SDF curvature (second derivatives) to suppress wiggly, high‑frequency surfaces. | `--pipeline.model.curvature-loss-multi`, `--pipeline.model.enable-curvature-loss-schedule`, `--pipeline.model.curvature-loss-warmup-steps` (every surface model). |
 | `distortion_loss` | Mip‑NeRF‑style penalty on stretched / multi‑modal depth distributions along a ray. | `--pipeline.model.distortion-loss-mult`. |
 | `s3im_loss` | Patch‑level perceptual / structural loss on RGB (S3IM). | `--pipeline.model.s3im-loss-mult`. |
 | `normal_smoothness_loss` | Encourages neighbouring normals to be similar (UniSurf / DTO smoothness). | `--pipeline.model.smooth-loss-multi` (UniSurf / DTO). |
 | `orientation_loss` | Ref‑NeRF prior that encourages visible normals to roughly face the camera. | `--pipeline.model.orientation-loss-mult`. |
-| `fg_mask_loss`, `sky_loss`, `osky_loss` | Aligns accumulated opacity with foreground / sky masks. | `--pipeline.model.fg-mask-loss-mult` (and fixed multipliers in DTO / NeuS‑Acc). |
+| `fg_mask_loss`, `sky_loss`, `osky_loss` | Aligns accumulated opacity with foreground / sky masks. | `--pipeline.model.background`, `--pipeline.model.fg-mask-loss-mult` (and fixed multipliers in DTO / NeuS‑Acc). |
 | `depth_loss` | MonoSDF scale‑and‑shift‑invariant monocular depth consistency. | `--pipeline.model.mono-depth-loss-mult`. |
 | `normal_loss` | MonoSDF monocular normal consistency. | `--pipeline.model.mono-normal-loss-mult`. |
-| `patch_loss` | Geo‑NeuS multi‑view photometric consistency over warped patches (NCC). | `--pipeline.model.patch-warp-loss-mult`, `--pipeline.model.patch-size`, `--pipeline.model.topk`, `--pipeline.model.patch-warp-num-sources`, `--pipeline.model.patch-warp-start-step`, `--pipeline.model.patch-warp-max-rays`. |
+| `iid_albedo_loss`, `iid_roughness_loss`, `iid_metallic_loss` | Intrinsic-image priors on base colour, roughness and metallic. | `--pipeline.model.iid-priors`, `--pipeline.model.iid-loss-mult`. |
+| `patch_loss` | Geo‑NeuS multi‑view photometric consistency over warped patches (NCC). | `--pipeline.model.patch-warp-loss-mult`, `--pipeline.model.patch-size`, `--pipeline.model.topk` (`geo-*` methods). |
 | `sensor_l1_loss`, `sensor_freespace_loss`, `sensor_sdf_loss` | RGB‑D supervision: L1 depth, free‑space loss, and truncated SDF loss from sensor depth. | `--pipeline.model.sensor-depth-*` flags. |
 | `sparse_sfm_points_sdf_loss` | Constrains SDF to be near zero at sparse COLMAP points. | `--pipeline.model.sparse-points-sdf-loss-mult`. |
 | `tvl_loss` | Total‑variation regularizer on periodic feature volumes. | `--pipeline.model.periodic-tvl-mult`. |
@@ -384,13 +368,11 @@ subsections below provide more detailed explanations and example commands.
 
 We use the L1 loss for the RGB loss to supervise the volume rendered color at each ray. This is the default for all models.
 
-For dark or black surfaces that come out with holes, `--pipeline.model.rgb-loss-type RelativeL1` divides each error by the detached prediction plus `rgb-relative-eps` (RawNeRF), so dark pixels weigh more.
-
 `--pipeline.model.rgb-clip-level L` (off by default) treats ground-truth channels at or above `L` (sRGB in [0, 1]) as clipped highlights that only bound the radiance from below: there the rgb loss penalises a prediction only while it is below `L`. The rendered colour is clamped to 1, so `L` = 1.0 changes nothing; set it where the camera's highlights start to saturate, e.g. 0.98 (250/255). It targets glossy captures, where a saturated highlight otherwise pulls the specular lobe down to the clip value and the remaining error leaks into geometry or base colour.
 
 ## Mask Loss
 
-The (optional) mask loss can be helpful to separate the foreground object from the background. However, it requires additional masks as inputs. For example, in NeuralReconW, a segmentation network can be used to predict the sky region and the sky segmentation can be used as a label for the mask loss. The mask loss is used by default if masks are provided in the dataset. You can change the weight for the mask loss via:
+The (optional) mask loss can be helpful to separate the foreground object from the background. However, it requires additional masks as inputs. For example, in NeuralReconW, a segmentation network can be used to predict the sky region and the sky segmentation can be used as a label for the mask loss. The mask loss is used if masks are provided in the dataset and `--pipeline.model.background` is `cutout` (weight 0.01); `photo` turns it off (see [Background](#background)). You can override the weight via:
 
 ```
 --pipeline.model.fg-mask-loss-mult 0.001
@@ -465,9 +447,7 @@ The monocular normal consistency loss is proposed in MonoSDF and uses normals pr
 --pipeline.model.mono-normal-loss-mult 0.05
 ```
 
-`--pipeline.model.mono-normal-dark-gamma` (try 1 to 2) scales the prior's weight by (1 - Y)^gamma, with Y the luminance of the pixel, so the prior leads on dark surfaces and photometry on bright ones.
-
-`--pipeline.model.mono-normal-decay-start S --pipeline.model.mono-normal-decay-end E` keeps the normal loss at its full weight up to step S, then lowers it linearly to 0 at step E and holds it there (E = 0, the default, keeps the weight constant). The prior then shapes the surface early and photometry alone refines it late. Motivation: a constant 0.05 helped a real scan but cost a synthetic figure its fine detail (F@0.1 0.975 to 0.866) and smoothed small studs, as Marigold normals on such figures are off by a median of 18 to 28 degrees against ground truth, and more where the image shows texture or shading edges. Ending the decay at NeuS's `anneal-end` (e.g. 0 to 5000 of 10000 steps) leaves the sharp phase of training to the photometric loss.
+`--pipeline.model.mono-normal-decay-end E` lowers the normal loss linearly from its full weight at step 0 to 0 at step E and holds it there (E = 0, the default, keeps the weight constant). The prior then shapes the surface early and photometry alone refines it late. Motivation: a constant 0.05 helped a real scan but cost a synthetic figure its fine detail (F@0.1 0.975 to 0.866) and smoothed small studs, as Marigold normals on such figures are off by a median of 18 to 28 degrees against ground truth, and more where the image shows texture or shading edges. Ending the decay at NeuS's `anneal-end` (e.g. 0 to 5000 of 10000 steps) leaves the sharp phase of training to the photometric loss.
 
 ### Normal Priors for Object Captures
 
@@ -509,7 +489,13 @@ The script lists its dependencies as uv inline metadata (diffusers for Marigold,
 
 ## Intrinsic-Image Priors
 
-With `iid_path` in the frames (`scripts/datasets/mono_priors.py iid`), the nerfstudio dataparser loads Marigold-IID albedo, roughness and metallic maps. `--pipeline.model.iid-albedo-loss-mult` pulls the rendered base colour (the field's `diffuse` output) towards the albedo after matching its per-channel gain, since the base colour's scale is tied to the unknown light; `iid-roughness-loss-mult` and `iid-metallic-loss-mult` pull the rendered roughness and metallic towards theirs. Each is an L1 over the pixels the prior marks valid.
+With `iid_path` in the frames (`scripts/datasets/mono_priors.py iid`), the nerfstudio dataparser loads Marigold-IID albedo, roughness and metallic maps. `--pipeline.model.iid-priors` chooses which of them supervise the field, each with the weight `--pipeline.model.iid-loss-mult` (0.1), as an L1 over the pixels the prior marks valid:
+
+- `none` (default): no prior.
+- `roughness` (needs `appearance` `reflective` or `pbr`): pulls the rendered roughness towards the prior's.
+- `all` (needs `appearance` `pbr`): also pulls the rendered metallic towards the prior's, and the rendered base colour towards the albedo after matching its per-channel gain, since the base colour's scale is tied to the unknown light.
+
+Measured with IDArb roughness and metallic priors at 0.1 each under `pbr` with traced occlusion, in one run: the roughness error on a vase, brass goblets and a steel thermos fell from 0.136, 0.314 and 0.069 to 0.074, 0.073 and 0.041. The metallic error fell on the vase and the goblets (0.042 and 0.136 to 0.011 and 0.003) but rose on the thermos (0.250 to 0.330), and the goblets lost 2 dB of base colour as their hue moved into the specular lobe. We therefore recommend `roughness`; the metallic prior hurts wherever the estimator is wrong, and the albedo prior has not been run on its own.
 
 ## Multi-view Photometric Consistency
 
@@ -580,13 +566,13 @@ auto bounds.
 
 # Opt-in Training Options
 
-This fork adds the options below. Each is off unless set (the object bound: unless the data carries one), so a run
-without them trains as before. Each entry gives the flag, what it does, why it exists and what it measured. Unless an
-entry says otherwise, the measurement is
+This fork adds the options below to every surface model. `neus-grid` sets the ones its recipe uses; elsewhere each is
+off unless set (the object bound: unless the data carries one), so a run without them trains as before. Each entry
+gives the flag, what it does, why it exists and what it measured. Unless an entry says otherwise, the measurement is
 [mini-mesh](https://github.com/hummat/mini-mesh)'s benchmark on the Blender GT renders `tarian` and
-`warrior-horseback`: the grid photo recipe (`neus` with mini-mesh's `neus-grid-fast` config, foreground fraction
-0.75, unmasked photos, seed 42), scored in the GT frame against a control on the same fork. "F@0.1 / F@0.05" is the
-change in F-score at 0.1 mm / 0.05 mm on the GT surface the cameras see.
+`warrior-horseback`: `neus-grid` on unmasked photos cropped to the object (seed 42), scored in the GT frame against
+a control on the same fork. "F@0.1 / F@0.05" is the change in F-score at 0.1 mm / 0.05 mm on the GT surface the
+cameras see.
 
 ## Object Bound
 
@@ -607,22 +593,29 @@ c3po (F@0.1 0.389 vs 0.390), the knight (0.739, inside the control's two-seed ra
 the typewriter F@0.1 0.155 vs 0.131 (the old near plane cut 8.7% of its visible surface), and the knight at 2x
 resolution accuracy 0.190 vs 7.216 mm, F@0.1 0.768 vs 0.694. Dropping it on warrior-horseback, a centaur and a
 thermos gained 0.4 to 0.6 dB scaled PSNR and no visible geometry. With photo backgrounds on ``neus-facto`` the run
-fills the box, since the background field only replaces samples outside the unit sphere; see the next entry.
+fills the box, since the background field only replaces samples outside the unit sphere; see [Background](#background).
 
-## Background Past the Object Box
+## Background
 
-``--pipeline.model.background-past-object True`` (``neus-facto``; needs the object collider and a background model).
-Rays end at the object's box; the background field renders from where each ray leaves the box to ``far-plane-bg``,
-weighted by the transmittance the SDF leaves. Off, the remainder is ``background-color``, which suits cut-outs.
+``--pipeline.model.background {cutout,photo}`` (default ``cutout``; ``photo`` on ``neus-grid``).
 
-Why: under the object bound the background field never sees a sample, so a run on photo backgrounds paints the
-background with object density and fills the box.
+- ``cutout``: the object on a plain background (``background-color``). With ``fg_mask`` in the data, the mask loss
+  (0.01) pulls the object's rendered opacity onto the mask.
+- ``photo``: the unmasked photo. A background model (``background-model mlp`` or ``grid``) renders it behind the
+  object and the mask loss is off. ``neus`` renders the background from where each ray leaves the object's box;
+  ``neus-facto`` does the same under the object collider, weighted by the transmittance the SDF leaves, and
+  otherwise merges background samples outside the unit sphere.
 
-Measured (``neus-facto``, 10k steps, PBR, foreground fraction 0.75, photo backgrounds with mask loss off, against
-cut-out runs): Guard kept its geometry (held-out mask IoU 0.938 vs 0.944) and gained 0.7 dB scaled PSNR; Gandalf
-collapsed (the SDF filled the box under a tilted sheet, IoU 0.08); c3po lost geometry (F@0.1 visible 0.418 vs 0.475,
-IoU 0.794 vs 0.939). Nothing isolates the flag from the photo-background recipe, which lost to the grid recipe:
-the ``neus`` model already renders the background from each ray's exit from the box.
+``--pipeline.model.fg-mask-loss-mult`` overrides the mask-loss weight either choice implies.
+
+Why: under the object bound a ``neus-facto`` background field never saw a sample, so a run on photo backgrounds
+painted the background with object density and filled the box.
+
+Measured: on ``neus-grid``, photo backgrounds beat cut-outs by F@0.1 +0.033, +0.036 and +0.011 on three GT scenes
+(one seed each). On ``neus-facto`` (10k steps, PBR, foreground fraction 0.75, against cut-out runs), Guard kept its
+geometry (held-out mask IoU 0.938 vs 0.944) and gained 0.7 dB scaled PSNR, Gandalf collapsed (the SDF filled the box
+under a tilted sheet, IoU 0.08) and c3po lost geometry (F@0.1 visible 0.418 vs 0.475, IoU 0.794 vs 0.939), so use
+``photo`` with ``neus-grid``, not with ``neus-facto``.
 
 ## Foreground Ray Sampling
 
@@ -660,58 +653,34 @@ Why: one run can branch into several lengths. A run resumed from a checkpoint of
 
 Measured: a 100k branch matched a plain 100k cosine run on tarian, F@0.1 0.925 vs 0.923.
 
-## Coarse-to-Fine Hash Levels
+## Coarse-to-Fine Schedules
 
-``--pipeline.model.enable-progressive-hash-encoding True`` with ``--pipeline.model.level-init`` (default 4) and
-``--pipeline.model.steps-per-level`` (default 5000), now on every NeuS model (on by default in ``neuralangelo``,
-``neus2`` and ``neus-facto-angelo``, as before). Training starts with the first ``level-init`` hash levels and
-switches level ``l`` on at step ``(l - 1) * steps-per-level``; switched-off levels feed zeros to the SDF network.
-The level mask is saved with the checkpoint, so a run that stops before its last level is evaluated and exported
-with the levels it trained. Needs ``sdf-field.encoding-type hash``.
+One schedule for every surface model (on by default in ``neuralangelo``, ``bakedangelo``, ``neus2`` and
+``neus-facto-angelo``, as before):
+
+- ``--pipeline.model.enable-progressive-hash-encoding True`` with ``level-init`` (default 4) and ``steps-per-level``
+  (default 5000; 10000 on ``neus-facto-angelo``). Training starts with the first ``level-init`` hash levels and
+  switches level ``l`` on at step ``(l - 1) * steps-per-level``; switched-off levels feed zeros to the SDF network.
+  The level mask is saved with the checkpoint, so a run that stops before its last level is evaluated and exported
+  with the levels it trained. Needs ``sdf-field.encoding-type hash``.
+- ``--pipeline.model.enable-numerical-gradients-schedule True`` (needs ``sdf-field.use-numerical-gradients``): the
+  finite-difference step follows the finest active level's cell size.
+- ``--pipeline.model.curvature-loss-multi W`` with ``enable-curvature-loss-schedule`` and
+  ``curvature-loss-warmup-steps`` (default 5000; 20000 on ``neus-facto-angelo``): a curvature penalty that warms up
+  linearly and then shrinks with the finest active cell size.
 
 Why: Neuralangelo's coarse-to-fine optimization (Li et al. 2023).
 
-Measured at 10k steps, ``level-init 4``, F@0.1 / F@0.05: 100 steps per level tarian -0.011 / -0.015,
-warrior-horseback -0.006 / -0.000; 300 steps per level tarian -0.024 / -0.037, warrior-horseback -0.019 / -0.031.
-
-## Grid Encoding Learning Rate
-
-``--pipeline.model.encoding-lr LR`` (default None, every NeuS model). The SDF field's grid encoding trains at
-``LR``, the rest of the field at the fields optimizer's rate; both are param groups of that optimizer, so its
-scheduler scales both.
-
-Why: the grid recipe trains the whole field at 1e-2, a hash grid's rate, which may be too fast for the SDF and colour
-MLPs; this lets them run slower while the grid keeps its rate.
-
-Measured at 10k steps, grid at 1e-2, F@0.1 / F@0.05: MLPs at 1e-3, tarian -0.006 / -0.009, warrior-horseback
--0.011 / -0.023; MLPs at 3e-3, tarian -0.007 / -0.008, warrior-horseback -0.002 / -0.004.
-
-## Multi-View Patch Warping on Mixed Batches
-
-``--pipeline.model.patch-warp-loss-mult W`` (default 0) on any surface model with the default datamanager, with
-``--pipeline.model.patch-warp-num-sources`` (6), ``--pipeline.model.patch-warp-start-step`` (2000),
-``--pipeline.model.patch-warp-max-rays`` (0, all), ``patch-size`` and ``topk``. The Geo-NeuS NCC loss (see
-[Multi-view Photometric Consistency](#multi-view-photometric-consistency)) for batches that mix rays from many
-images: each ray's patch is warped from its own image into its nearest source views through the plane tangent to
-the surface it hits, and the ``topk`` best NCC scores per patch enter the loss.
-
-Why: photometric consistency across views should pull the surface onto the image detail that colour alone fits
-with a shifted surface. A check against the GT says it cannot here: on the GT's own tangent plane shifted along its
-normal, the NCC minimum sits at the true surface for only 5% (recess), 8% (concave), 12% (relief) and 23% (open
-textured) of samples. In concavities it falls outward, and on warrior-horseback's open surface it is flat within
-0.025 mm, where one pixel is 0.091 mm. A 5x5 patch does not move the minimum.
-
-Measured at 10k steps, against the same recipe with every option off, F@0.1 / F@0.05: weight 0.03, tarian -0.021 /
--0.023, warrior-horseback -0.009 / -0.013 (normal consistency +0.009, accuracy p90 0.283 to 0.239 mm, a gain on
-surface no camera sees); weight 0.1, tarian -0.040 / -0.055, warrior-horseback -0.041 / -0.106. Untested: a later
-start (``--pipeline.model.patch-warp-start-step 8000``).
+Measured at 10k steps on ``neus-grid``, ``level-init 4``, F@0.1 / F@0.05: 100 steps per level tarian -0.011 / -0.015,
+warrior-horseback -0.006 / -0.000; 300 steps per level tarian -0.024 / -0.037, warrior-horseback -0.019 / -0.031. On
+``neuralangelo`` (a knight, 20k steps), plain numerical gradients reached F@0.1 0.975 and the coarse-to-fine schedule
+0.883, and the curvature loss changed nothing measurable (0.885 vs 0.883). Not recommended for object captures.
 
 ## Traced Occlusion on NeuS
 
-``--pipeline.model.pbr-occlusion True`` (default False; needs ``--pipeline.model.sdf-field.color-model pbr``), with
+``--pipeline.model.pbr-occlusion True`` (default False; needs ``--pipeline.model.sdf-field.appearance pbr``), with
 ``pbr-occlusion-diffuse-directions`` (4), ``pbr-occlusion-steps`` (16), ``pbr-occlusion-offset`` (0.02) and
-``pbr-occlusion-hit-eps`` (0.005). The NeRO-style deferred shading described under
-[Robust BRDF Settings](#2-robust-brdf-settings-for-sdf-fields), now on ``neus`` as well as ``neus-facto``: the SDF is
+``pbr-occlusion-hit-eps`` (0.005). NeRO-style deferred shading on ``neus``, ``neus-grid`` and ``neus-facto``: the SDF is
 sphere traced from each ray's surface point along the reflection and a few hemisphere directions, and occluded
 fractions take light from an indirect-light MLP. With an object bound, a traced ray stops where the bound ends,
 since the SDF is not fitted outside it, and a step that leaves the region no longer counts as a hit.
@@ -719,7 +688,7 @@ since the SDF is not fitted outside it, and a step that leaves the region no lon
 Why: without occlusion, cavities and self-shadowing can only be explained by a darker base colour or by moving the
 surface (NeRO, Liu et al. 2023).
 
-Measured at 10k steps on the ``neus`` grid recipe, F@0.1 / F@0.05: tarian +0.000 / +0.002; warrior-horseback
+Measured at 10k steps on ``neus-grid``, F@0.1 / F@0.05: tarian +0.000 / +0.002; warrior-horseback
 +0.001 / +0.011, normal consistency +0.010, accuracy p90 0.283 to 0.167 mm (horseback's F@0.05 moves up to 0.02
 between seeds, so the F gain is within noise); c3po, against its own same-seed control, -0.007 / -0.005, beyond its
 seed spread of about 0.001. Ties or mixed results.
