@@ -32,6 +32,11 @@ from torchmetrics.image import PeakSignalNoiseRatio
 from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 
 from sdfstudio.cameras.rays import RayBundle, RaySamples
+from sdfstudio.engine.callbacks import (
+    TrainingCallback,
+    TrainingCallbackAttributes,
+    TrainingCallbackLocation,
+)
 from sdfstudio.field_components.encodings import NeRFEncoding
 from sdfstudio.field_components.field_heads import FieldHeadNames
 from sdfstudio.field_components.spatial_distortions import SceneContraction
@@ -51,6 +56,7 @@ from sdfstudio.model_components.losses import (
     compute_scale_and_shift,
     dark_pixel_weight,
     gain_aligned_l1_loss,
+    linear_decay,
     monosdf_normal_loss,
     orientation_loss,
 )
@@ -97,6 +103,11 @@ class SurfaceModelConfig(ModelConfig):
     mono_normal_dark_gamma: float = 0.0
     """Scales the normal prior's weight by (1 - Y)^gamma, Y the luminance of the ground-truth pixel, so the prior
     leads on dark surfaces and photometry on bright ones. 0 keeps the plain prior; try 1 to 2."""
+    mono_normal_decay_start: int = 0
+    """Step at which the normal prior's weight starts to fall linearly from mono_normal_loss_mult."""
+    mono_normal_decay_end: int = 0
+    """Step from which the normal prior's weight is 0, so the prior shapes the surface early and photometry
+    alone refines it late. 0 keeps the weight constant."""
     mono_depth_loss_mult: float = 0.0
     """Monocular depth consistency loss multiplier."""
     patch_warp_loss_mult: float = 0.0
@@ -186,6 +197,8 @@ class SurfaceModel(Model):
     def populate_modules(self):
         """Set the fields and modules."""
         super().populate_modules()
+        # factor on mono_normal_loss_mult, set each step by the decay callback
+        self.mono_normal_scale = 1.0
 
         if self.config.scene_contraction_norm == "inf":
             order = float("inf")
@@ -549,7 +562,9 @@ class SurfaceModel(Model):
                 dark = dark_pixel_weight(image.float(), self.config.mono_normal_dark_gamma)
                 weight = dark if weight is None else weight * dark
             loss_dict["normal_loss"] = (
-                monosdf_normal_loss(normal_pred, normal_gt, weight) * self.config.mono_normal_loss_mult
+                monosdf_normal_loss(normal_pred, normal_gt, weight)
+                * self.config.mono_normal_loss_mult
+                * self.mono_normal_scale
             )
 
         # monocular depth loss
@@ -569,6 +584,26 @@ class SurfaceModel(Model):
                 * self.config.mono_depth_loss_mult
             )
         return loss_dict
+
+    def get_training_callbacks(
+        self, training_callback_attributes: TrainingCallbackAttributes
+    ) -> list[TrainingCallback]:
+        callbacks = super().get_training_callbacks(training_callback_attributes)
+        if self.config.mono_normal_decay_end > 0:
+
+            def set_mono_normal_scale(step: int) -> None:
+                self.mono_normal_scale = linear_decay(
+                    step, self.config.mono_normal_decay_start, self.config.mono_normal_decay_end
+                )
+
+            callbacks.append(
+                TrainingCallback(
+                    where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
+                    update_every_num_iters=1,
+                    func=set_mono_normal_scale,
+                )
+            )
+        return callbacks
 
     def get_loss_dict(self, outputs, batch, metrics_dict=None) -> dict:
         loss_dict = {}
