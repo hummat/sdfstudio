@@ -666,6 +666,36 @@ Measured at 10k steps, against the same recipe with every option off, F@0.1 / F@
 surface no camera sees); weight 0.1, tarian -0.040 / -0.055, warrior-horseback -0.041 / -0.106. Untested: a later
 start (``--pipeline.model.patch-warp-start-step 8000``).
 
+## Traced Occlusion on NeuS
+
+``--pipeline.model.pbr-occlusion True`` (default False; needs ``--pipeline.model.sdf-field.color-model pbr``), with
+``pbr-occlusion-diffuse-directions`` (4), ``pbr-occlusion-steps`` (16), ``pbr-occlusion-offset`` (0.02) and
+``pbr-occlusion-hit-eps`` (0.005). The NeRO-style deferred shading described under
+[Robust BRDF Settings](#2-robust-brdf-settings-for-sdf-fields), now on ``neus`` as well as ``neus-facto``: the SDF is
+sphere traced from each ray's surface point along the reflection and a few hemisphere directions, and occluded
+fractions take light from an indirect-light MLP. With an object bound, a traced ray stops where the bound ends,
+since the SDF is not fitted outside it, and a step that leaves the region no longer counts as a hit.
+
+Why: without occlusion, cavities and self-shadowing can only be explained by a darker base colour or by moving the
+surface (NeRO, Liu et al. 2023).
+
+Measured at 10k steps on the ``neus`` grid recipe, F@0.1 / F@0.05: tarian +0.000 / +0.002; warrior-horseback
++0.001 / +0.011, normal consistency +0.010, accuracy p90 0.283 to 0.167 mm (horseback's F@0.05 moves up to 0.02
+between seeds, so the F gain is within noise); c3po, against its own same-seed control, -0.007 / -0.005, beyond its
+seed spread of about 0.001. Ties or mixed results.
+
+## Clipped-Highlight RGB Loss
+
+``--pipeline.model.rgb-clip-level L`` (default None, every surface model). Ground-truth channels at or above ``L``
+count as clipped: the rgb loss there penalises a prediction only while it is below ``L``. See
+[RGB Loss](#rgb-loss).
+
+Why: on glossy captures a saturated highlight otherwise pulls the specular lobe down to the clip value, and the
+remaining error leaks into geometry or base colour.
+
+Measured at 10k steps with ``L`` 0.98, F@0.1 / F@0.05: c3po -0.001 / +0.001 against its own same-seed control, a tie.
+Not run on tarian or warrior-horseback, where no object pixel clips.
+
 # Metrics
 
 During training and evaluation, SDFStudio logs several scalar **metrics** alongside the losses. They are populated via
