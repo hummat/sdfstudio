@@ -45,6 +45,8 @@ class NeuSFactoModelConfig(NeuSModelConfig):
     """UniSurf Model Config"""
 
     _target: type = field(default_factory=lambda: NeuSFactoModel)
+    steps_per_level: int = 10_000
+    curvature_loss_warmup_steps: int = 20_000
     num_proposal_samples_per_ray: tuple[int, ...] = (256, 96)
     """Number of samples per ray for the proposal network."""
     num_neus_samples_per_ray: int = 48

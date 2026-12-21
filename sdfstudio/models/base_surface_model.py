@@ -212,6 +212,13 @@ class SurfaceModel(Model):
     """
 
     config: SurfaceModelConfig
+    # The coarse-to-fine schedules in grid cells of the finest active level: the numerical-gradient step is
+    # delta_scale cells, but no fewer than delta_scale * delta_min_cells cells of the finest level; the curvature
+    # weight shrinks with the cell size down to curvature_min_cells of the finest level. These are the values
+    # neus-facto and bakedangelo were published with; Neuralangelo's own differ.
+    delta_scale: float = 4.0
+    delta_min_cells: float = 0.25
+    curvature_min_cells: float = 0.1
 
     def populate_modules(self):
         """Set the fields and modules."""
@@ -410,8 +417,9 @@ class SurfaceModel(Model):
         if config.enable_numerical_gradients_schedule:
 
             def set_delta(step: int) -> None:
-                # x4: the field divides points by 4 to map them onto the grid's [0, 1]
-                self.field.set_numerical_gradients_delta(4.0 * max(cell_size(step), 1.0 / (4.0 * max_res)))
+                self.field.set_numerical_gradients_delta(
+                    self.delta_scale * max(cell_size(step), self.delta_min_cells / max_res)
+                )
 
             schedules.append(set_delta)
         if config.enable_curvature_loss_schedule:
@@ -421,7 +429,9 @@ class SurfaceModel(Model):
                 if step < warmup:
                     self.curvature_loss_multi_factor = step / warmup
                 else:
-                    self.curvature_loss_multi_factor = max(cell_size(step - warmup), 1.0 / (10.0 * max_res)) * base_res
+                    self.curvature_loss_multi_factor = (
+                        max(cell_size(step - warmup), self.curvature_min_cells / max_res) * base_res
+                    )
 
             schedules.append(set_curvature_loss_multi_factor)
         return schedules

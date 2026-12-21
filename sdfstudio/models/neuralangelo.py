@@ -38,3 +38,7 @@ class NeuralangeloModel(NeuSModel):
     """Neuralangelo model; the schedules and the curvature loss live in SurfaceModel."""
 
     config: NeuralangeloModelConfig
+    # Neuralangelo's step is two cells, clamped at the finest level, and its curvature weight stops at that level
+    delta_scale = 2.0
+    delta_min_cells = 1.0
+    curvature_min_cells = 1.0
