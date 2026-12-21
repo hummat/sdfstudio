@@ -312,6 +312,12 @@ Before inventing new losses, consider using the priors that already exist in SDF
   --pipeline.model.topk 4
   ```
 
+  Any surface model takes it with the default datamanager too, whose batches mix rays from many images. The model
+  then keeps the grayscale training images on the GPU and warps each ray's patch into the
+  `--pipeline.model.patch-warp-num-sources` (6) views nearest to its own around the scene's focus, starting at step
+  `--pipeline.model.patch-warp-start-step` (2000), once a surface has formed. `--pipeline.model.patch-warp-max-rays`
+  caps the rays per batch it scores. Distortion is ignored: the warp assumes pinhole cameras.
+
 - **Monocular priors (MonoSDF-style)**  
   When you have precomputed mono normals / depth, enable `mono_normal_loss_mult` and/or `mono_depth_loss_mult` to
   stabilize large, weakly textured regions. `bakedsdf` and `bakedangelo` read them too.
@@ -365,7 +371,7 @@ The table below summarizes the most common scalar **losses** used across methods
 | `fg_mask_loss`, `sky_loss`, `osky_loss` | Aligns accumulated opacity with foreground / sky masks. | `--pipeline.model.fg-mask-loss-mult` (and fixed multipliers in DTO / NeuS‑Acc). |
 | `depth_loss` | MonoSDF scale‑and‑shift‑invariant monocular depth consistency. | `--pipeline.model.mono-depth-loss-mult`. |
 | `normal_loss` | MonoSDF monocular normal consistency. | `--pipeline.model.mono-normal-loss-mult`. |
-| `patch_loss` | Geo‑NeuS multi‑view photometric consistency over warped patches (NCC). | `--pipeline.model.patch-warp-loss-mult`, `--pipeline.model.patch-size`, `--pipeline.model.topk`. |
+| `patch_loss` | Geo‑NeuS multi‑view photometric consistency over warped patches (NCC). | `--pipeline.model.patch-warp-loss-mult`, `--pipeline.model.patch-size`, `--pipeline.model.topk`, `--pipeline.model.patch-warp-num-sources`, `--pipeline.model.patch-warp-start-step`, `--pipeline.model.patch-warp-max-rays`. |
 | `sensor_l1_loss`, `sensor_freespace_loss`, `sensor_sdf_loss` | RGB‑D supervision: L1 depth, free‑space loss, and truncated SDF loss from sensor depth. | `--pipeline.model.sensor-depth-*` flags. |
 | `sparse_sfm_points_sdf_loss` | Constrains SDF to be near zero at sparse COLMAP points. | `--pipeline.model.sparse-points-sdf-loss-mult`. |
 | `tvl_loss` | Total‑variation regularizer on periodic feature volumes. | `--pipeline.model.periodic-tvl-mult`. |
