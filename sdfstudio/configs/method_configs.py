@@ -84,6 +84,7 @@ descriptions = {
     "monosdf": "Implementation of MonoSDF.",
     "geo-volsdf": "Implementation of patch warping from GeoNeuS with VolSDF.",
     "neus": "Implementation of NeuS.",
+    "neus-grid": "NeuS on a hash grid for object captures, 10k steps; the fork's measured recipe.",
     "mono-neus": "Implementation of MonoSDF with NeuS rendering formulation.",
     "geo-neus": "Implementation of patch warping from GeoNeuS with NeuS.",
     "unisurf": "Implementation of UniSurf.",
@@ -828,6 +829,64 @@ method_configs["neus"] = Config(
         "field_background": {
             "optimizer": AdamWOptimizerConfig(lr=5e-4, eps=1e-15),
             "scheduler": NeuSSchedulerConfig(warm_up_end=5000, learning_rate_alpha=0.05, max_steps=300000),
+        },
+    },
+    viewer=ViewerConfig(num_rays_per_chunk=1 << 15),
+    vis="viewer",
+)
+
+NEUS_GRID_STEPS = 10_000
+method_configs["neus-grid"] = Config(
+    method_name="neus-grid",
+    trainer=TrainerConfig(
+        steps_per_eval_image=2500,
+        steps_per_eval_batch=500,
+        steps_per_save=2000,
+        steps_per_eval_all_images=1000000,  # set to a very large model so we don't eval with all images
+        max_num_iterations=NEUS_GRID_STEPS + 1,
+        mixed_precision=True,
+    ),
+    pipeline=VanillaPipelineConfig(
+        datamanager=VanillaDataManagerConfig(
+            dataparser=NerfstudioDataParserConfig(),
+            train_num_rays_per_batch=2048,
+            eval_num_rays_per_batch=2048,
+            eval_camera_res_scale_factor=1.0,
+            train_fg_sample_fraction=0.75,
+            camera_optimizer=CameraOptimizerConfig(mode="off"),
+        ),
+        model=NeuSModelConfig(
+            sdf_field=SDFFieldConfig(
+                use_grid_feature=True,
+                num_layers=2,
+                num_layers_color=2,
+                hidden_dim=256,
+                hidden_dim_color=256,
+                geo_feat_dim=256,
+                bias=0.1,
+                beta_init=0.3,
+                inside_outside=False,
+                use_appearance_embedding=True,
+                appearance_embedding_dim=16,
+                appearance="pbr",
+            ),
+            use_average_appearance_embedding=True,
+            background="photo",
+            background_model="mlp",
+            anneal_end=5000,
+            eikonal_loss_mult=0.1,
+            auto_near_far_plane=True,
+            eval_num_rays_per_chunk=2048,
+        ),
+    ),
+    optimizers={
+        "fields": {
+            "optimizer": AdamWOptimizerConfig(lr=1e-2, eps=1e-15, weight_decay=1e-2),
+            "scheduler": NeuSSchedulerConfig(warm_up_end=500, learning_rate_alpha=0.05, max_steps=NEUS_GRID_STEPS),
+        },
+        "field_background": {
+            "optimizer": AdamWOptimizerConfig(lr=1e-2, eps=1e-15, weight_decay=1e-2),
+            "scheduler": NeuSSchedulerConfig(warm_up_end=500, learning_rate_alpha=0.05, max_steps=NEUS_GRID_STEPS),
         },
     },
     viewer=ViewerConfig(num_rays_per_chunk=1 << 15),
