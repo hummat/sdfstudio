@@ -287,7 +287,8 @@ class BakedSDFFactoModel(VolSDFModel):
             # s3im loss
             if self.config.s3im_loss_mult > 0:
                 loss_dict["s3im_loss"] = self.s3im_loss(image, outputs["rgb"]) * self.config.s3im_loss_mult
-            loss_dict.update(self.get_mask_and_prior_losses(outputs, batch, image))
+            loss_dict.update(self.get_mask_and_prior_losses(outputs, batch))
+            loss_dict.update(self.get_scheduled_curvature_loss(outputs))
             if self.config.use_spatial_varying_eikonal_loss:
                 points_norm = outputs["points_norm"][..., 0]
                 points_weights = torch.where(points_norm <= 1, torch.ones_like(points_norm), points_norm)

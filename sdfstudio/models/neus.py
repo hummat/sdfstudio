@@ -20,11 +20,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Optional
 
 import torch
 import torch.nn.functional as F
 from torch import Tensor as TensorType
+from torch.nn import Parameter
 
 from sdfstudio.cameras.rays import RayBundle, RaySamples
 from sdfstudio.engine.callbacks import (
@@ -32,7 +32,6 @@ from sdfstudio.engine.callbacks import (
     TrainingCallbackAttributes,
     TrainingCallbackLocation,
 )
-from sdfstudio.engine.optimizers import ParamGroups
 from sdfstudio.field_components.field_heads import FieldHeadNames
 from sdfstudio.field_components.pbr import (
     IRRADIANCE_KAPPA_INV,
@@ -45,7 +44,6 @@ from sdfstudio.field_components.pbr import (
     split_sum_shading,
     srgb_to_linear,
 )
-from sdfstudio.fields.sdf_field import active_hash_levels
 from sdfstudio.model_components.losses import nerfstudio_distortion_loss
 from sdfstudio.model_components.ray_samplers import NeuSSampler
 from sdfstudio.model_components.scene_colliders import ObjectCollider
@@ -71,18 +69,8 @@ class NeuSModelConfig(SurfaceModelConfig):
     """Distortion loss multiplier (Mip-NeRF 360 style, single-level)."""
     anneal_end: int = 50000
     """Number of iterations for NeuS cos-anneal schedule. Set to 0 to disable (NeuS2-style)."""
-    enable_progressive_hash_encoding: bool = False
-    """Coarse-to-fine hash grid (Neuralangelo): train with the first level_init levels, switch level l on at step
-    (l - 1) * steps_per_level; switched-off levels feed zeros to the SDF network. Needs sdf_field.encoding_type hash."""
-    level_init: int = 4
-    """Hash grid levels on from the first step under enable_progressive_hash_encoding"""
-    steps_per_level: int = 5000
-    """Steps between two hash grid levels under enable_progressive_hash_encoding"""
-    encoding_lr: Optional[float] = None
-    """Learning rate of the SDF field's grid encoding; the rest of the field keeps the fields optimizer's rate and
-    the fields scheduler scales both. None trains the whole field at the fields optimizer's rate."""
     pbr_occlusion: bool = False
-    """NeRO-style occlusion-aware lighting, needs sdf_field.color_model="pbr".
+    """NeRO-style occlusion-aware lighting, needs sdf_field.appearance="pbr".
 
     Re-shades the composited surface point of every ray: the SDF is sphere traced along the reflection direction
     and a few cosine-weighted hemisphere directions; occluded fractions take light from an indirect-light MLP
@@ -119,24 +107,16 @@ class NeuSModel(SurfaceModel):
         )
 
         self.anneal_end = self.config.anneal_end
-        if self.config.enable_progressive_hash_encoding:
-            self.field.save_hash_level_mask(self.config.level_init)
 
         if self.config.pbr_occlusion:
-            if self.config.sdf_field.color_model != "pbr":
-                raise ValueError("`pbr_occlusion` needs `sdf_field.color_model='pbr'`.")
+            if self.config.sdf_field.appearance != "pbr":
+                raise ValueError('`pbr_occlusion` needs `sdf_field.appearance="pbr"`.')
             self.indirect_light = IndirectLight()
 
-    def get_param_groups(self) -> ParamGroups:
-        param_groups: ParamGroups = {**super().get_param_groups()}
-        if self.config.encoding_lr is not None:
-            param_groups["fields"] = self.field.encoding_param_groups(self.config.encoding_lr)
+    def get_param_groups(self) -> dict[str, list[Parameter]]:
+        param_groups = super().get_param_groups()
         if self.config.pbr_occlusion:
-            indirect_light = list(self.indirect_light.parameters())
-            if self.config.encoding_lr is None:
-                param_groups["fields"] += indirect_light
-            else:  # the field is split into torch param groups: the light trains with the MLPs
-                param_groups["fields"][0]["params"] += indirect_light  # type: ignore[index]
+            param_groups["fields"] += list(self.indirect_light.parameters())
         return param_groups
 
     def _foreground_weights(self, weights: TensorType, ray_samples: RaySamples) -> TensorType:
@@ -243,19 +223,6 @@ class NeuSModel(SurfaceModel):
                     where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
                     update_every_num_iters=1,
                     func=set_anneal,
-                )
-            )
-
-        if self.config.enable_progressive_hash_encoding:
-
-            def set_mask(step):
-                self.field.update_mask(active_hash_levels(step, self.config.level_init, self.config.steps_per_level))
-
-            callbacks.append(
-                TrainingCallback(
-                    where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
-                    update_every_num_iters=1,
-                    func=set_mask,
                 )
             )
 

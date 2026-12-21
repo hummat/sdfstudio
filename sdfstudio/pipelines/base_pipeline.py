@@ -33,6 +33,7 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 from torch import nn
+from torch.nn import Parameter
 from torch.nn.parallel import DistributedDataParallel as DDP
 from typing_extensions import Literal
 
@@ -44,7 +45,6 @@ from sdfstudio.data.datamanagers.base_datamanager import (
     VanillaDataManagerConfig,
 )
 from sdfstudio.engine.callbacks import TrainingCallback, TrainingCallbackAttributes
-from sdfstudio.engine.optimizers import ParamGroups
 from sdfstudio.models.base_model import Model, ModelConfig
 from sdfstudio.utils import profiler
 from sdfstudio.utils.images import BasicImages
@@ -172,7 +172,7 @@ class Pipeline(nn.Module):
     ) -> list[TrainingCallback]:
         """Returns the training callbacks from both the Dataloader and the Model."""
 
-    def get_param_groups(self) -> ParamGroups:
+    def get_param_groups(self) -> dict[str, list[Parameter]]:
         """Get the param groups for the pipeline.
 
         Returns:
@@ -465,7 +465,7 @@ class VanillaPipeline(Pipeline):
         callbacks = datamanager_callbacks + model_callbacks
         return callbacks
 
-    def get_param_groups(self) -> ParamGroups:
+    def get_param_groups(self) -> dict[str, list[Parameter]]:
         """Get the param groups for the pipeline.
 
         Returns:

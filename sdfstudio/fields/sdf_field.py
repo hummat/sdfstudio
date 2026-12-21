@@ -21,7 +21,7 @@ Field for compound nerf model, adds scene contraction and image embeddings to in
 import math
 import warnings
 from dataclasses import dataclass, field
-from typing import Any, Literal, Optional
+from typing import Literal, Optional
 
 import numpy as np
 import torch
@@ -187,80 +187,28 @@ class SDFFieldConfig(FieldConfig):
     """feature grid encoding type"""
     position_encoding_max_degree: int = 6
     """Positional encoding max degree for spatial inputs."""
-    use_diffuse_color: bool = False
-    """Enable a Ref-NeRF-style diffuse/specular split.
+    appearance: Literal["radiance", "reflective", "pbr"] = "radiance"
+    """How the field turns geometry features into colour. Every value but "radiance" also emits "diffuse", the
+    base colour in sRGB, which the texture export writes and the IID priors supervise.
 
-    Adds a view-independent diffuse head fed from geo features + appearance embedding, while the main
-    color MLP focuses on view-dependent (specular-like) effects. This makes it easier to keep albedo
-    separate from highlights and reduces pressure to encode specular behavior into geometry."""
-    use_specular_tint: bool = False
-    """Enable Ref-NeRF-style specular tint.
-
-    Learns an RGB tint for the specular component so the network can represent colored specular (metals)
-    instead of assuming neutral/white highlights."""
-    use_reflections: bool = False
-    """Use reflection directions for view encoding as in Ref-NeRF.
-
-    When enabled, the color MLP sees features derived from both the view direction and its reflection
-    about the surface normal, improving specular highlight placement and reflection-like view dependence."""
-    use_n_dot_v: bool = False
-    """Provide n·v (cosine of view incidence) to the color MLP.
-
-    This gives the network an explicit angle-of-incidence cue, making limb darkening, foreshortening,
-    and Fresnel-like intensity ramps easier to learn."""
-    enable_pred_roughness: bool = False
-    """Predict a PBR-style roughness in [0, 1] and use it to mix view and reflection encodings.
-
-    With `use_reflections=True`, roughness=0 (specular) relies purely on reflection directions and
-    roughness=1 (diffuse) uses only view directions, giving an interpretable roughness map and a
-    simple roughness-dependent bias on specular sharpness (no full microfacet BRDF)."""
-    roughness_blend_space: Literal["encoding", "direction"] = "encoding"
-    """Where to mix view/reflection signals when `enable_pred_roughness=True` and `use_reflections=True`.
-
-    - "encoding": encode view and reflection directions separately, then blend encoded features (default).
-    - "direction": blend the raw directions first, then encode once (encoding is non-linear, so this differs).
-    """
-    use_roughness_in_color_mlp: bool = False
-    """Append the predicted roughness (scalar) as an extra input to the view-dependent color MLP.
-
-    Requires `enable_pred_roughness=True`.
-    """
-    use_fresnel_term: bool = False
-    """Append a Schlick-style Fresnel term (scalar) as an extra input to the view-dependent color MLP."""
-    specular_exclude_geo_features: bool = False
-    """When use_diffuse_color=True, exclude geo_features from the specular MLP.
-
-    Forces the specular branch to be purely view-dependent, with all spatial color
-    variation going through the diffuse branch. Recommended for scenes with uniform
-    specular behavior (e.g., plastic objects like lego)."""
-    use_roughness_gated_specular: bool = False
-    """Gate the specular contribution by (1 - roughness).
-
-    When enabled with enable_pred_roughness=True and use_diffuse_color=True, the
-    final color becomes: rgb = diffuse + specular * (1 - roughness).
-    This allows rough surfaces to have minimal specular contribution."""
-    learned_specular_scale: bool = False
-    """Learn a per-point specular scale instead of using fixed 0.5.
-
-    Predicts a scalar in [0, 1] from geo_features that multiplies the specular
-    contribution, allowing the network to control specular intensity spatially.
-    Requires use_diffuse_color=True and excludes use_specular_tint."""
-    color_model: Literal["mlp", "pbr"] = "mlp"
-    """How the field turns geometry features into colour.
-
-    - "mlp": a view-dependent colour MLP, optionally with the Ref-NeRF-style flags above.
+    - "radiance": one view-dependent colour MLP over position, view direction, normal, geometry features and the
+      appearance embedding.
+    - "reflective": a Ref-NeRF-style split. A diffuse head on the geometry features gives the base colour; a
+      specular MLP sees the view and reflection directions blended by a predicted roughness (0 follows the
+      reflection, 1 the view direction), n.v and the appearance embedding, but no geometry features, so spatial
+      colour has to go through the base colour. Radiance is base colour / 2 plus specular, in linear RGB. Also
+      emits "specular" and "roughness".
     - "pbr": a metallic-roughness material (base colour, roughness, metallic) lit by one learned environment
-      light with split-sum image-based lighting; conditioned on the appearance embedding when that is enabled.
-      Incompatible with the Ref-NeRF colour flags above. Emits per-sample "diffuse" (base colour, sRGB),
-      "roughness", "metallic" and "specular" (sRGB) next to the shaded RGB.
+      light with split-sum image-based lighting, conditioned on the appearance embedding when that is enabled.
+      Also emits "roughness", "metallic" and "specular".
     """
     env_light_hidden_dim: int = 64
-    """Width of the environment light MLP (color_model="pbr")."""
+    """Width of the environment light MLP (appearance "pbr")."""
     env_light_deg_view: int = 4
     """Number of spherical harmonic degrees 1, 2, 4, ... in the environment light's directional encoding.
     The highest degree, 2^(deg - 1), bounds the sharpest reflection the light can show."""
     pbr_roughness_init: float = 0.5
-    """Roughness every surface starts from (color_model="pbr"), in (0, 1)."""
+    """Roughness every surface starts from (appearance "pbr"), in (0, 1)."""
     rgb_padding: float = 0.001
     """Padding added to the RGB outputs"""
     off_axis: bool = False
@@ -303,37 +251,6 @@ class SDFField(Field):
     ) -> None:
         super().__init__()
         self.config = config
-        if self.config.use_roughness_in_color_mlp and not self.config.enable_pred_roughness:
-            raise ValueError("`use_roughness_in_color_mlp=True` requires `enable_pred_roughness=True`.")
-        if self.config.specular_exclude_geo_features and not self.config.use_diffuse_color:
-            raise ValueError("`specular_exclude_geo_features=True` requires `use_diffuse_color=True`.")
-        if self.config.use_roughness_gated_specular and not (
-            self.config.enable_pred_roughness and self.config.use_diffuse_color
-        ):
-            raise ValueError(
-                "`use_roughness_gated_specular=True` requires both `enable_pred_roughness=True` "
-                "and `use_diffuse_color=True`."
-            )
-        if self.config.learned_specular_scale and not self.config.use_diffuse_color:
-            raise ValueError("`learned_specular_scale=True` requires `use_diffuse_color=True`.")
-        if self.config.learned_specular_scale and self.config.use_specular_tint:
-            raise ValueError("`learned_specular_scale=True` and `use_specular_tint=True` both scale the specular term.")
-        if self.config.color_model == "pbr":
-            ref_nerf_flags = (
-                "use_diffuse_color",
-                "use_specular_tint",
-                "use_reflections",
-                "use_n_dot_v",
-                "enable_pred_roughness",
-                "use_roughness_in_color_mlp",
-                "use_fresnel_term",
-                "specular_exclude_geo_features",
-                "use_roughness_gated_specular",
-                "learned_specular_scale",
-            )
-            enabled = [name for name in ref_nerf_flags if getattr(self.config, name)]
-            if enabled:
-                raise ValueError(f"`color_model='pbr'` is incompatible with {enabled}.")
 
         # TODO do we need aabb here?
         self.aabb = Parameter(aabb, requires_grad=False)
@@ -474,17 +391,11 @@ class SDFField(Field):
         # deviation_network to compute alpha from sdf from NeuS
         self.deviation_network = SingleVarianceNetwork(init_val=self.config.beta_init)
 
-        # diffuse, specular tint, roughness, and specular scale layers
-        if self.config.use_diffuse_color:
+        if self.config.appearance == "reflective":
             self.diffuse_color_pred = nn.Linear(self.config.geo_feat_dim, 3)
-        if self.config.use_specular_tint:
-            self.specular_tint_pred = nn.Linear(self.config.geo_feat_dim, 3)
-        if self.config.enable_pred_roughness:
             self.roughness_pred = nn.Linear(self.config.geo_feat_dim, 1)
-        if self.config.learned_specular_scale:
-            self.specular_scale_pred = nn.Linear(self.config.geo_feat_dim, 1)
 
-        if self.config.color_model == "pbr":
+        if self.config.appearance == "pbr":
             # Base colour (3, linear), roughness (1), metallic (1). The biases start every surface as a grey
             # (0.25 linear, about 0.54 sRGB), nearly dielectric material of roughness `pbr_roughness_init`.
             self.material_pred = nn.Linear(self.config.geo_feat_dim, 5)
@@ -508,12 +419,11 @@ class SDFField(Field):
         self.numerical_gradients_delta = 0.0001
 
     def _build_color_network(self) -> None:
-        """View-dependent colour MLP of color_model="mlp"."""
+        """Colour MLP of appearance "radiance" (all of the colour) and "reflective" (the specular part)."""
         dims = [self.config.hidden_dim_color for _ in range(self.config.num_layers_color)]
-        if self.config.use_diffuse_color:
-            in_dim = self.direction_encoding.get_out_dim() + self.embedding_appearance.get_out_dim()
-            if not self.config.specular_exclude_geo_features:
-                in_dim += self.config.geo_feat_dim
+        if self.config.appearance == "reflective":
+            # blended direction encoding, embedding, n.v
+            in_dim = self.direction_encoding.get_out_dim() + self.embedding_appearance.get_out_dim() + 1
         else:
             # point, view_direction, normal, feature, embedding
             in_dim = (
@@ -523,12 +433,6 @@ class SDFField(Field):
                 + self.config.geo_feat_dim
                 + self.embedding_appearance.get_out_dim()
             )
-        if self.config.use_n_dot_v:
-            in_dim += 1
-        if self.config.use_roughness_in_color_mlp:
-            in_dim += 1
-        if self.config.use_fresnel_term:
-            in_dim += 1
 
         dims = [in_dim] + dims + [3]
         self.num_layers_color = len(dims)
@@ -567,14 +471,6 @@ class SDFField(Field):
             # a checkpoint from before the mask was saved: its run ended with every level on
             state_dict[key] = torch.ones_like(self.hash_encoding_mask)
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
-
-    def encoding_param_groups(self, encoding_lr: float) -> list[dict[str, Any]]:
-        """The field's parameters as two optimizer groups: the grid encoding at ``encoding_lr`` and the rest (MLPs,
-        density, appearance) at the optimizer's own rate. Schedulers scale both groups by the same factor."""
-        encoding = list(self.encoding.parameters())
-        encoding_ids = {id(p) for p in encoding}
-        rest = [p for p in self.parameters() if id(p) not in encoding_ids]
-        return [{"params": rest}, {"params": encoding, "lr": encoding_lr}]
 
     def forward_geonetwork(self, inputs):
         """forward the geonetwork"""
@@ -745,7 +641,7 @@ class SDFField(Field):
     def get_pbr_outputs(
         self, directions: TensorType, gradients: TensorType, geo_features: TensorType, camera_indices: TensorType
     ) -> dict[str, TensorType]:
-        """Shade samples with the metallic-roughness material under the environment light (color_model="pbr").
+        """Shade samples with the metallic-roughness material under the environment light (appearance "pbr").
 
         Args:
             directions: ray directions (camera -> point), (N, 3).
@@ -775,169 +671,86 @@ class SDFField(Field):
         diffuse_light = self.env_light(normals, torch.full_like(roughness, IRRADIANCE_KAPPA_INV), condition)
         diffuse, specular = split_sum_shading(base, metallic, roughness, n_dot_v, specular_light, diffuse_light)
 
-        rgb = linear_to_srgb(diffuse + specular).clamp(0, 1)
-        rgb = rgb * (1 + 2 * self.config.rgb_padding) - self.config.rgb_padding
         return {
-            "rgb": rgb,
+            "rgb": self._pad(linear_to_srgb(diffuse + specular).clamp(0, 1)),
             "diffuse": linear_to_srgb(base).clamp(0, 1),
             "roughness": roughness,
             "metallic": metallic,
             "specular": linear_to_srgb(specular).clamp(0, 1),
         }
 
-    def get_colors(self, points, directions, gradients, geo_features, camera_indices):
-        """Compute view-dependent colors with Ref-NeRF-inspired BRDF signals.
+    def _pad(self, rgb: TensorType) -> TensorType:
+        """Maps colours in [0, 1] to [-rgb_padding, 1 + rgb_padding]."""
+        return rgb * (1 + 2 * self.config.rgb_padding) - self.config.rgb_padding
 
-        - Diffuse/specular split (`use_diffuse_color`) separates view-independent albedo from
-          view-dependent components.
-        - Specular tint (`use_specular_tint`) lets the model learn colored specular (metals).
-        - Reflection encoding (`use_reflections`) provides reflection-direction features for
-          more accurate highlight and reflection placement.
-        - Roughness (`enable_pred_roughness`) in [0, 1] mixes view and reflection encodings
-          (0 = fully specular / reflection-dir, 1 = fully diffuse / view-dir).
-        - n·v (`use_n_dot_v`) explicitly encodes angle of incidence for Fresnel/foreshortening-
-          like behavior.
-        - Exclude geo features (`specular_exclude_geo_features`) forces the specular MLP to be
-          purely view-dependent, with all spatial color going through diffuse.
-        - Roughness gating (`use_roughness_gated_specular`) multiplies specular by (1 - roughness)
-          so rough surfaces contribute less specular.
-        - Learned specular scale (`learned_specular_scale`) replaces the fixed 0.5 multiplier
-          with a per-point learned value.
+    def _color_mlp(self, h: TensorType) -> TensorType:
+        """The colour MLP's output in [0, 1]."""
+        for layer_idx in range(0, self.num_layers_color - 1):
+            h = getattr(self, "clin" + str(layer_idx))(h)
+            if layer_idx < self.num_layers_color - 2:
+                h = self.relu(h)
+        return self.sigmoid(h)
 
-        All effects are realized through a learned MLP; this is not a full analytic microfacet
-        BRDF and there is no explicit environment lighting.
-
-        Args:
-            points: Sample positions (unused for shading, reserved for spatial variation).
-            directions: View directions, shape (..., 3).
-            gradients: SDF gradients used to compute normals, shape (..., 3).
-            geo_features: Geometry features from the SDF network.
-            camera_indices: Per-ray camera indices for appearance embedding.
-
-        Returns:
-            If `use_diffuse_color` is False: RGB colors, shape (..., 3).
-            If `use_diffuse_color` is True: tuple of (rgb, diffuse, specular) plus optional
-                tint, roughness, specular_scale depending on config.
-        """
-
-        # diffuse color, specular tint, roughness, and specular scale
-        if self.config.use_diffuse_color:
-            raw_rgb_diffuse = self.diffuse_color_pred(geo_features.view(-1, self.config.geo_feat_dim))
-        if self.config.use_specular_tint:
-            tint = self.sigmoid(self.specular_tint_pred(geo_features.view(-1, self.config.geo_feat_dim)))
-        if self.config.enable_pred_roughness:
-            roughness = self.sigmoid(self.roughness_pred(geo_features.view(-1, self.config.geo_feat_dim)))
-        if self.config.learned_specular_scale:
-            specular_scale = self.sigmoid(self.specular_scale_pred(geo_features.view(-1, self.config.geo_feat_dim)))
-
-        normals = F.normalize(gradients, p=2, dim=-1)
-
-        # Encode view and (optionally) reflection directions, with optional roughness-controlled blending.
-        if self.config.use_reflections:
-            # https://github.com/google-research/multinerf/blob/5d4c82831a9b94a87efada2eee6a993d530c4226/internal/ref_utils.py#L22
-            refdirs = 2.0 * torch.sum(normals * -directions, axis=-1, keepdims=True) * normals + directions
-
-            if self.config.roughness_blend_space == "direction":
-                if self.config.enable_pred_roughness:
-                    # roughness in [0, 1]: 0=specular (reflection dir), 1=diffuse (view dir)
-                    mix_dirs = directions * roughness + refdirs * (1.0 - roughness)
-                else:
-                    mix_dirs = 0.5 * (directions + refdirs)
-                d = self.direction_encoding(mix_dirs)
-            else:
-                d_view = self.direction_encoding(directions)
-                d_ref = self.direction_encoding(refdirs)
-                if self.config.enable_pred_roughness:
-                    # roughness in [0, 1]: 0=specular (reflection dir), 1=diffuse (view dir)
-                    d = d_view * roughness + d_ref * (1.0 - roughness)
-                else:
-                    # if roughness is not predicted, fall back to a simple average
-                    d = 0.5 * (d_view + d_ref)
-        else:
-            d = self.direction_encoding(directions)
-
-        # appearance
+    def get_radiance_outputs(
+        self,
+        points: TensorType,
+        directions: TensorType,
+        gradients: TensorType,
+        geo_features: TensorType,
+        camera_indices: TensorType,
+    ) -> dict[str, TensorType]:
+        """View-dependent colour of samples (appearance "radiance"): (N, 3) "rgb", padded."""
         embedded_appearance = self.get_appearance_embedding(camera_indices, directions.shape[:-1])
-        if self.config.use_diffuse_color:
-            h = [
-                d,
-                embedded_appearance.view(-1, self.config.appearance_embedding_dim),
-            ]
-            if not self.config.specular_exclude_geo_features:
-                h.insert(1, geo_features.view(-1, self.config.geo_feat_dim))
-        else:
-            h = [
+        h = torch.cat(
+            [
                 points,
-                d,
+                self.direction_encoding(directions),
                 gradients,
                 geo_features.view(-1, self.config.geo_feat_dim),
                 embedded_appearance.view(-1, self.config.appearance_embedding_dim),
-            ]
+            ],
+            dim=-1,
+        )
+        return {"rgb": self._pad(self._color_mlp(h))}
 
-        if self.config.use_n_dot_v:
-            # `directions` points from camera -> point (ray direction). View vector is point -> camera = -directions.
-            n_dot_v = torch.sum(normals * (-directions), dim=-1, keepdims=True)
-            h.append(n_dot_v)
-        if self.config.use_roughness_in_color_mlp:
-            h.append(roughness)
-        if self.config.use_fresnel_term:
-            # Schlick Fresnel uses cos(theta) between normal and view vector (point -> camera).
-            n_dot_v_f = torch.sum(normals * (-directions), dim=-1, keepdims=True).clamp(0.0, 1.0)
-            if self.config.use_specular_tint:
-                f0 = tint.mean(dim=-1, keepdims=True).clamp(0.0, 1.0)
-            else:
-                f0 = torch.full_like(n_dot_v_f, 0.04)
-            fresnel = f0 + (1.0 - f0) * (1.0 - n_dot_v_f).pow(5.0)
-            h.append(fresnel)
+    def get_reflective_outputs(
+        self, directions: TensorType, gradients: TensorType, geo_features: TensorType, camera_indices: TensorType
+    ) -> dict[str, TensorType]:
+        """Ref-NeRF-style diffuse and specular colour of samples (appearance "reflective").
 
-        h = torch.cat(h, dim=-1)
+        Args:
+            directions: ray directions (camera -> point), (N, 3).
+            gradients: SDF gradients, (N, 3).
+            geo_features: geometry features, (..., geo_feat_dim) with N entries.
+            camera_indices: camera index per sample.
 
-        for layer_idx in range(0, self.num_layers_color - 1):
-            lin = getattr(self, "clin" + str(layer_idx))
+        Returns:
+            (N, C) tensors: "rgb" (sRGB, padded), "diffuse" (base colour, sRGB), "specular" (sRGB), "roughness".
+        """
+        geo_features = geo_features.view(-1, self.config.geo_feat_dim)
+        # The diffuse radiance starts around 0.25 (linear), so with the specular term the colour starts near 0.5.
+        diffuse_linear = self.sigmoid(self.diffuse_color_pred(geo_features) - math.log(3.0))
+        roughness = self.sigmoid(self.roughness_pred(geo_features))
 
-            h = lin(h)
-
-            if layer_idx < self.num_layers_color - 2:
-                h = self.relu(h)
-
-        rgb = self.sigmoid(h)
-
-        if self.config.use_diffuse_color:
-            # Initialize linear diffuse color around 0.25, so that the combined
-            # linear color is initialized around 0.5.
-            diffuse_linear = self.sigmoid(raw_rgb_diffuse - math.log(3.0))
-
-            # Determine specular scale: learned, tinted, or fixed 0.5
-            if self.config.use_specular_tint:
-                specular_linear = tint * rgb
-            elif self.config.learned_specular_scale:
-                specular_linear = specular_scale * rgb
-            else:
-                specular_linear = 0.5 * rgb
-
-            # Optionally gate specular by roughness: rough surfaces get less specular
-            if self.config.use_roughness_gated_specular:
-                specular_linear = specular_linear * (1.0 - roughness)
-
-            # Combine specular and diffuse components and tone map to sRGB.
-            rgb = linear_to_srgb(specular_linear + diffuse_linear).clamp(0, 1)
-
-        # Apply padding, mapping color to [-rgb_padding, 1+rgb_padding].
-        rgb = rgb * (1 + 2 * self.config.rgb_padding) - self.config.rgb_padding
-        if self.config.use_diffuse_color:
-            components: list[TensorType] = [
-                rgb,
-                linear_to_srgb(2 * diffuse_linear).clamp(0, 1),
-                linear_to_srgb(specular_linear).clamp(0, 1),
-            ]
-            if self.config.use_specular_tint:
-                components.append(linear_to_srgb(tint).clamp(0, 1))
-            if self.config.enable_pred_roughness:
-                components.append(roughness)
-            if self.config.learned_specular_scale:
-                components.append(specular_scale)
-            return tuple(components)
-        return rgb
+        normals = F.normalize(gradients, p=2, dim=-1)
+        view = -directions
+        # roughness 0 encodes the reflection direction alone, 1 the view direction alone
+        encoded_directions = torch.lerp(
+            self.direction_encoding(reflect(view, normals)), self.direction_encoding(directions), roughness
+        )
+        embedded_appearance = self.get_appearance_embedding(camera_indices, directions.shape[:-1])
+        n_dot_v = (normals * view).sum(-1, keepdim=True)
+        h = torch.cat(
+            [encoded_directions, embedded_appearance.view(-1, self.config.appearance_embedding_dim), n_dot_v], dim=-1
+        )
+        specular_linear = 0.5 * self._color_mlp(h)
+        return {
+            "rgb": self._pad(linear_to_srgb(specular_linear + diffuse_linear).clamp(0, 1)),
+            # the diffuse radiance is half the base colour under the light the split assumes
+            "diffuse": linear_to_srgb(2 * diffuse_linear).clamp(0, 1),
+            "specular": linear_to_srgb(specular_linear).clamp(0, 1),
+            "roughness": roughness,
+        }
 
     def get_outputs(self, ray_samples: RaySamples, return_alphas: bool = False, return_occupancy: bool = False):
         """compute output of ray samples"""
@@ -984,33 +797,15 @@ class SDFField(Field):
             )[0]
             sampled_sdf = None
 
-        if self.config.color_model == "pbr":
-            pbr_outputs = self.get_pbr_outputs(directions_flat, gradients, geo_feature, camera_indices)
-            rgb = pbr_outputs.pop("rgb")
-            for name, value in pbr_outputs.items():
-                outputs[name] = value.view(*ray_samples.frustums.directions.shape[:-1], -1)
+        if self.config.appearance == "pbr":
+            colours = self.get_pbr_outputs(directions_flat, gradients, geo_feature, camera_indices)
+        elif self.config.appearance == "reflective":
+            colours = self.get_reflective_outputs(directions_flat, gradients, geo_feature, camera_indices)
         else:
-            rgb = self.get_colors(inputs, directions_flat, gradients, geo_feature, camera_indices)
-        if isinstance(rgb, tuple):
-            components = list(rgb)
-            rgb = components[0]
-            diffuse = components[1]
-            specular = components[2]
-            outputs["diffuse"] = diffuse.view(*ray_samples.frustums.directions.shape[:-1], -1)
-            outputs["specular"] = specular.view(*ray_samples.frustums.directions.shape[:-1], -1)
-
-            idx = 3
-            if self.config.use_specular_tint:
-                tint = components[idx]
-                outputs["tint"] = tint.view(*ray_samples.frustums.directions.shape[:-1], -1)
-                idx += 1
-            if self.config.enable_pred_roughness:
-                roughness = components[idx]
-                outputs["roughness"] = roughness.view(*ray_samples.frustums.directions.shape[:-1], -1)
-                idx += 1
-            if self.config.learned_specular_scale:
-                specular_scale = components[idx]
-                outputs["specular_scale"] = specular_scale.view(*ray_samples.frustums.directions.shape[:-1], -1)
+            colours = self.get_radiance_outputs(inputs, directions_flat, gradients, geo_feature, camera_indices)
+        rgb = colours.pop("rgb")
+        for name, value in colours.items():
+            outputs[name] = value.view(*ray_samples.frustums.directions.shape[:-1], -1)
 
         density = self.laplace_density(sdf)
 

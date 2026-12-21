@@ -19,16 +19,13 @@ Optimizers class.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Union
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch.nn.parameter import Parameter
 
 from sdfstudio.configs.base_types import PrintableConfig
 from sdfstudio.utils import writer
-
-ParamGroups = dict[str, Union[list[Parameter], list[dict[str, Any]]]]
-"""Parameters per optimizer: a list of parameters, or torch param group dicts where a group sets its own "lr"."""
 
 if TYPE_CHECKING:
     from sdfstudio.configs.base_config import Config
@@ -75,7 +72,7 @@ class RAdamOptimizerConfig(OptimizerConfig):
     _target: type = torch.optim.RAdam
 
 
-def setup_optimizers(config: Config, param_groups: ParamGroups) -> Optimizers:
+def setup_optimizers(config: Config, param_groups: dict[str, list[Parameter]]) -> Optimizers:
     """Helper to set up the optimizers
 
     Args:
@@ -106,7 +103,7 @@ class Optimizers:
         param_groups: A dictionary of parameter groups to optimize.
     """
 
-    def __init__(self, config: dict[str, Any], param_groups: ParamGroups):
+    def __init__(self, config: dict[str, Any], param_groups: dict[str, list[Parameter]]):
         self.config = config
         self.optimizers = {}
         self.schedulers = {}

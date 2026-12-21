@@ -1,12 +1,9 @@
-"""Coarse-to-fine hash levels and the grid encoding's own learning rate, on the PyTorch hash grid (CPU)."""
+"""Coarse-to-fine hash levels on the PyTorch hash grid (CPU)."""
 
 from __future__ import annotations
 
-import pytest
 import torch
 
-from sdfstudio.engine.optimizers import AdamOptimizerConfig, Optimizers
-from sdfstudio.engine.schedulers import NeuSSchedulerConfig
 from sdfstudio.fields.sdf_field import SDFField, SDFFieldConfig, active_hash_levels
 
 LEVEL_INIT = 2
@@ -72,25 +69,3 @@ def test_a_checkpoint_keeps_the_hash_levels_its_run_trained() -> None:
     without_mask = {k: v for k, v in trained.state_dict().items() if k != "hash_encoding_mask"}
     loaded.load_state_dict(without_mask)
     assert bool(loaded.hash_encoding_mask.all()), "a checkpoint from before the mask was saved loads every level"
-
-
-def test_the_grid_encoding_trains_at_its_own_rate_under_the_fields_schedule() -> None:
-    field = make_field()
-    config = {
-        "fields": {
-            "optimizer": AdamOptimizerConfig(lr=1e-3),
-            "scheduler": NeuSSchedulerConfig(warm_up_end=10, learning_rate_alpha=0.05, max_steps=100, decay_start=50),
-        }
-    }
-    optimizers = Optimizers(config, {"fields": field.encoding_param_groups(1e-2)})
-    optimizer, scheduler = optimizers.optimizers["fields"], optimizers.schedulers["fields"]
-    rest, grid = optimizer.param_groups
-
-    assert {id(p) for p in grid["params"]} == {id(p) for p in field.encoding.parameters()}
-    assert {id(p) for p in rest["params"]} | {id(p) for p in grid["params"]} == {id(p) for p in field.parameters()}
-    for _ in range(75):
-        optimizer.step()
-        scheduler.step()
-    # half-way down the WSD cosine: 0.5 * (1 - 0.05) + 0.05 of each group's own rate
-    assert rest["lr"] == pytest.approx(1e-3 * 0.525)
-    assert grid["lr"] == pytest.approx(1e-2 * 0.525)

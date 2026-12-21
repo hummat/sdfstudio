@@ -10,8 +10,6 @@ from PIL import Image
 from sdfstudio.data.dataparsers.nerfstudio_dataparser import NerfstudioDataParserConfig
 from sdfstudio.data.datasets.base_dataset import InputDataset
 from sdfstudio.model_components.losses import (
-    RelativeL1Loss,
-    dark_pixel_weight,
     gain_aligned_l1_loss,
     linear_decay,
     monosdf_normal_loss,
@@ -106,25 +104,9 @@ def test_iid_npz_reaches_the_batch(tmp_path):
     assert float(data["iid_metallic"][1, 1, 0]) == 0.125
 
 
-def test_relative_l1_weighs_a_dark_error_above_an_equal_bright_one():
-    loss = RelativeL1Loss(eps=0.05)
-    dark = loss(torch.tensor([[0.15, 0.15, 0.15]]), torch.tensor([[0.05, 0.05, 0.05]]))
-    bright = loss(torch.tensor([[0.9, 0.9, 0.9]]), torch.tensor([[0.8, 0.8, 0.8]]))
-    assert dark > 5 * bright
-
-
-def test_dark_weight_is_one_at_gamma_zero_and_falls_with_luminance():
-    grey = torch.linspace(0.0, 1.0, 5)[:, None].expand(5, 3)
-    assert torch.equal(dark_pixel_weight(grey, 0.0), torch.ones(5, 1))
-    weight = dark_pixel_weight(grey, 2.0)[:, 0]
-    assert weight[0] == 1.0 and weight[-1] < 1e-6
-    assert (weight[1:] < weight[:-1]).all()
-
-
-def test_normal_prior_weight_holds_then_falls_linearly_to_zero():
-    factors = [linear_decay(step, 1000, 5000) for step in (0, 1000, 2000, 3000, 5000, 9999)]
-    assert factors == [1.0, 1.0, 0.75, 0.5, 0.0, 0.0]
-    assert linear_decay(2500, 0, 5000) == 0.5
+def test_normal_prior_weight_falls_linearly_to_zero():
+    factors = [linear_decay(step, 4000) for step in (0, 1000, 2000, 4000, 9999)]
+    assert factors == [1.0, 0.75, 0.5, 0.0, 0.0]
 
 
 def test_albedo_loss_ignores_the_prior_scale_and_invalid_pixels():

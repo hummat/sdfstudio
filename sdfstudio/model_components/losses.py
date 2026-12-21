@@ -38,18 +38,6 @@ LOSSES = {"L1": L1Loss, "MSE": MSELoss, "Huber": HuberLoss}
 EPS = 1.0e-7
 
 
-class RelativeL1Loss(nn.Module):
-    """L1 divided by the detached prediction plus EPS (RawNeRF), so an error on a dark pixel costs more than the
-    same error on a bright one. Called as loss(gt, pred) like the other rgb losses; colours in [0, 1]."""
-
-    def __init__(self, eps: float):
-        super().__init__()
-        self.eps = eps
-
-    def forward(self, gt: TensorType, pred: TensorType) -> TensorType:
-        return (torch.abs(pred - gt) / (pred.detach() + self.eps)).mean()
-
-
 def censor_clipped(gt: TensorType, pred: TensorType, clip_level: float) -> TensorType:
     """Target for an rgb loss that treats GT channels at or above CLIP_LEVEL as censored: the sensor only says
     their radiance is at least that level. There the target becomes max(detached PRED, CLIP_LEVEL), so any loss
@@ -57,19 +45,9 @@ def censor_clipped(gt: TensorType, pred: TensorType, clip_level: float) -> Tenso
     return torch.where(gt >= clip_level, pred.detach().clamp_min(clip_level), gt)
 
 
-def dark_pixel_weight(rgb: TensorType, gamma: float) -> TensorType:
-    """(1 - Y)^GAMMA per pixel, [N, 1], with Y the Rec. 709 luminance of the sRGB colour RGB [N, 3] in [0, 1]
-    (linearised first). Shifts a prior's weight towards dark pixels, where photometric cues are weak."""
-    linear = torch.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
-    luminance = linear @ rgb.new_tensor([0.2126, 0.7152, 0.0722])
-    return (1.0 - luminance).clamp_min(0.0)[..., None] ** gamma
-
-
-def linear_decay(step: int, start: int, end: int) -> float:
-    """Loss-weight factor: 1 up to step START, falling linearly to 0 at step END and 0 after it."""
-    if step <= start:
-        return 1.0
-    return max(0.0, (end - step) / (end - start))
+def linear_decay(step: int, end: int) -> float:
+    """Loss-weight factor: 1 at step 0, falling linearly to 0 at step END and 0 after it."""
+    return max(0.0, 1.0 - step / end)
 
 
 def gain_aligned_l1_loss(pred: TensorType, target: TensorType, weight: TensorType) -> TensorType:

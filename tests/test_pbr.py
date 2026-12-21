@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import pytest
 import torch
 
 from sdfstudio.field_components.pbr import (
@@ -90,15 +89,27 @@ def test_degree_16_encoding_survives_float16_autocast():
     assert torch.allclose(features.float(), reference, atol=1e-5)
 
 
-def test_learned_specular_scale_and_specular_tint_are_exclusive():
-    config = SDFFieldConfig(use_diffuse_color=True, use_specular_tint=True, learned_specular_scale=True)
-    with pytest.raises(ValueError, match="use_specular_tint"):
-        config.setup(aabb=AABB, num_images=1)
+def test_reflective_colour_sees_geometry_features_only_through_base_colour_and_roughness():
+    config = SDFFieldConfig(
+        appearance="reflective", num_layers=2, hidden_dim=16, geo_feat_dim=8, num_levels=2, log2_hashmap_size=8
+    )
+    field = config.setup(aabb=AABB, num_images=2)
+    for head in (field.diffuse_color_pred, field.roughness_pred):
+        torch.nn.init.zeros_(head.weight)
+    num_samples = 64
+    directions = torch.nn.functional.normalize(torch.randn(num_samples, 3), dim=-1)
+    gradients = torch.randn(num_samples, 3)
+    camera_indices = torch.zeros(num_samples, dtype=torch.long)
+
+    first = field.get_reflective_outputs(directions, gradients, torch.randn(num_samples, 8), camera_indices)
+    second = field.get_reflective_outputs(directions, gradients, torch.randn(num_samples, 8), camera_indices)
+    for key in ("rgb", "diffuse", "specular", "roughness"):
+        assert torch.equal(first[key], second[key]), key
 
 
 def test_pbr_field_starts_as_mid_grey():
     config = SDFFieldConfig(
-        color_model="pbr", num_layers=2, hidden_dim=16, geo_feat_dim=8, num_levels=2, log2_hashmap_size=8
+        appearance="pbr", num_layers=2, hidden_dim=16, geo_feat_dim=8, num_levels=2, log2_hashmap_size=8
     )
     field = config.setup(aabb=AABB, num_images=2)
     num_samples = 64

@@ -33,15 +33,13 @@ from torchmetrics.image import PeakSignalNoiseRatio
 from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 
 from sdfstudio.cameras.rays import RayBundle, RaySamples
-from sdfstudio.data.datamanagers.base_datamanager import FlexibleDataManager
-from sdfstudio.data.datasets.base_dataset import InputDataset
 from sdfstudio.engine.callbacks import TrainingCallback, TrainingCallbackAttributes, TrainingCallbackLocation
 from sdfstudio.field_components.encodings import NeRFEncoding
 from sdfstudio.field_components.field_heads import FieldHeadNames
 from sdfstudio.field_components.spatial_distortions import SceneContraction
 from sdfstudio.fields.nerfacto_field import TCNN_EXISTS as NERFACTO_TCNN_EXISTS
 from sdfstudio.fields.nerfacto_field import TCNNNerfactoField
-from sdfstudio.fields.sdf_field import SDFFieldConfig
+from sdfstudio.fields.sdf_field import SDFFieldConfig, active_hash_levels
 from sdfstudio.fields.vanilla_nerf_field import NeRFField
 from sdfstudio.model_components.losses import (
     LOSSES,
@@ -49,23 +47,16 @@ from sdfstudio.model_components.losses import (
     L1Loss,
     MSELoss,
     MultiViewLoss,
-    RelativeL1Loss,
     ScaleAndShiftInvariantLoss,
     SensorDepthLoss,
     censor_clipped,
     compute_scale_and_shift,
-    dark_pixel_weight,
     gain_aligned_l1_loss,
     linear_decay,
     monosdf_normal_loss,
     orientation_loss,
 )
-from sdfstudio.model_components.patch_warping import (
-    PatchWarping,
-    PatchWarpViews,
-    RayPatchWarping,
-    get_intersection_points,
-)
+from sdfstudio.model_components.patch_warping import PatchWarping
 from sdfstudio.model_components.ray_samplers import LinearDisparitySampler
 from sdfstudio.model_components.renderers import (
     AccumulationRenderer,
@@ -103,18 +94,21 @@ class SurfaceModelConfig(ModelConfig):
     """Whether to use average appearance embedding or zeros for inference."""
     eikonal_loss_mult: float = 0.1
     """Eikonal loss multiplier."""
-    fg_mask_loss_mult: float = 0.01
-    """Foreground mask loss multiplier."""
+    background: Literal["cutout", "photo"] = "cutout"
+    """What surrounds the object in the training images.
+
+    - "cutout": the object on a plain background; with `fg_mask` in the data, the mask loss pulls the object's
+      rendered opacity onto the mask.
+    - "photo": the unmasked photo. The background model renders it behind the object (neus-facto under the object
+      collider: from where each ray leaves the object's box) and the mask loss is off. Needs a background model.
+    """
+    fg_mask_loss_mult: Optional[float] = None
+    """Foreground mask loss multiplier; None takes the default of `background` (cutout 0.01, photo 0)."""
     mono_normal_loss_mult: float = 0.0
     """Monocular normal consistency loss multiplier."""
-    mono_normal_dark_gamma: float = 0.0
-    """Scales the normal prior's weight by (1 - Y)^gamma, Y the luminance of the ground-truth pixel, so the prior
-    leads on dark surfaces and photometry on bright ones. 0 keeps the plain prior; try 1 to 2."""
-    mono_normal_decay_start: int = 0
-    """Step at which the normal prior's weight starts to fall linearly from mono_normal_loss_mult."""
     mono_normal_decay_end: int = 0
-    """Step from which the normal prior's weight is 0, so the prior shapes the surface early and photometry
-    alone refines it late. 0 keeps the weight constant."""
+    """Step at which the normal prior's weight, falling linearly from its full value at step 0, reaches 0, so the
+    prior shapes the surface early and photometry alone refines it late. 0 keeps the weight constant."""
     mono_depth_loss_mult: float = 0.0
     """Monocular depth consistency loss multiplier."""
     patch_warp_loss_mult: float = 0.0
@@ -127,15 +121,6 @@ class SurfaceModelConfig(ModelConfig):
     """Threshold for minimal patch variance"""
     topk: int = 4
     """Number of minimal patch consistency selected for training"""
-    patch_warp_num_sources: int = 6
-    """Source views per training image when a batch holds rays from many images (VanillaDataManager); the loss
-    keeps the topk best of them per patch. `select_source_views` states how they are picked."""
-    patch_warp_start_step: int = 2000
-    """Step from which the multi-view loss applies to batches of rays from many images: NCC between patches warped
-    through a surface that has not formed yet is noise (NeuralWarp starts from a converged VolSDF)."""
-    patch_warp_max_rays: int = 0
-    """Most rays per batch, of those that hit the surface, the multi-view loss uses on batches of rays from many
-    images (a random subset); 0 uses them all."""
     sensor_depth_truncation: float = 0.015
     """Sensor depth trunction, default value is 0.015 which means 5cm with a rough scale value 0.3 (0.015 = 0.05 * 0.3)"""
     sensor_depth_l1_loss_mult: float = 0.0
@@ -156,23 +141,39 @@ class SurfaceModelConfig(ModelConfig):
     """S3IM repeat time."""
     s3im_patch_height: int = 32
     """S3IM virtual patch height."""
-    rgb_loss_type: Literal["L1", "MSE", "Huber", "RelativeL1"] = "L1"
-    """Which per-pixel RGB reconstruction loss to use. RelativeL1 divides the error by the detached prediction
-    (RawNeRF), giving dark pixels more weight; use it for dark or black surfaces that otherwise get holes."""
-    rgb_relative_eps: float = 0.05
-    """Offset added to the prediction in the RelativeL1 denominator; caps the weight of a black pixel at 1/eps."""
+    rgb_loss_type: Literal["L1", "MSE", "Huber"] = "L1"
+    """Which per-pixel RGB reconstruction loss to use."""
     rgb_clip_level: Optional[float] = None
     """Ground-truth channels at or above this level (sRGB in [0, 1]; 1.0 is 8-bit 255) count as clipped highlights,
     known only to be at least this bright: the rgb loss there penalises only predictions below the level. Off when
     unset. The rendered colour is clamped to 1, so a level of 1.0 changes nothing; set it where the camera's
     highlights start to saturate, e.g. 250/255."""
-    iid_albedo_loss_mult: float = 0.0
-    """L1 between the rendered base colour and the scale-aligned IID albedo prior (needs iid_path in the data
-    and a field that outputs "diffuse"). Keeps highlights, shadows and colour casts out of the base colour."""
-    iid_roughness_loss_mult: float = 0.0
-    """L1 between the rendered roughness and the IID roughness prior (needs iid_path and a roughness output)."""
-    iid_metallic_loss_mult: float = 0.0
-    """L1 between the rendered metallic and the IID metallic prior (needs iid_path and a metallic output)."""
+    iid_priors: Literal["none", "roughness", "all"] = "none"
+    """Intrinsic-image priors from `iid_path` in the data, each an L1 over the pixels the prior marks valid.
+
+    - "roughness": the rendered roughness towards the prior's; needs `sdf_field.appearance` "reflective" or "pbr".
+    - "all": also the base colour towards the albedo after matching its per-channel gain (the base colour's scale
+      is tied to the unknown light), and the metallic towards the prior's; needs "pbr".
+    """
+    iid_loss_mult: float = 0.1
+    """Weight of each intrinsic-image prior term."""
+    enable_progressive_hash_encoding: bool = False
+    """Coarse-to-fine hash grid (Neuralangelo): train with the first `level_init` levels and switch level l on at
+    step (l - 1) * steps_per_level; switched-off levels feed zeros to the SDF network. Needs
+    sdf_field.encoding_type hash."""
+    level_init: int = 4
+    """Hash grid levels on from the first step under enable_progressive_hash_encoding."""
+    steps_per_level: int = 5000
+    """Steps per hash grid level; paces all three coarse-to-fine schedules."""
+    enable_numerical_gradients_schedule: bool = False
+    """Shrink the numerical-gradient step with the cell size of the finest hash level reached (needs
+    sdf_field.use_numerical_gradients)."""
+    curvature_loss_multi: float = 0.0
+    """Weight of the finite-difference curvature loss (needs sdf_field.use_numerical_gradients)."""
+    enable_curvature_loss_schedule: bool = False
+    """Raise the curvature weight linearly over curvature_loss_warmup_steps, then shrink it with the hash cell size."""
+    curvature_loss_warmup_steps: int = 5000
+    """Warmup steps of the curvature weight under enable_curvature_loss_schedule."""
     sdf_field: SDFFieldConfig = field(default_factory=SDFFieldConfig)
     """Config for SDF Field"""
     background_model: Literal["grid", "mlp", "none"] = "mlp"
@@ -183,15 +184,6 @@ class SurfaceModelConfig(ModelConfig):
     """Total variational loss mutliplier"""
     orientation_loss_mult: float = 0.0
     """Orientation loss multiplier. Penalizes backfacing normals on visible surfaces (Ref-NeRF-style)."""
-    roughness_sparsity_loss_mult: float = 0.0
-    """L1 penalty on roughness values. Encourages low roughness (smooth/specular surfaces).
-
-    Ref-NeRF uses this to prevent the network from explaining all view-dependence via high
-    roughness. This term is applied to the *rendered* roughness mean, so it can quickly
-    collapse roughness → 0 if set too high (making roughness/ORM exports uninformative).
-
-    Start with 0; if you enable it, try ~1e-4–1e-3 and consider turning it on late in training.
-    Requires enable_pred_roughness=True in SDFFieldConfig."""
     overwrite_near_far_plane: bool = False
     """whether to use near and far collider from command line"""
     auto_near_far_plane: bool = False
@@ -204,6 +196,12 @@ class SurfaceModelConfig(ModelConfig):
     """Lower clamp for automatically derived near planes."""
     scene_contraction_norm: Literal["inf", "l2"] = "inf"
     """Which norm to use for the scene contraction."""
+
+    def get_fg_mask_loss_mult(self) -> float:
+        """The foreground mask loss weight in effect: fg_mask_loss_mult if set, else the background's default."""
+        if self.fg_mask_loss_mult is not None:
+            return self.fg_mask_loss_mult
+        return 0.01 if self.background == "cutout" else 0.0
 
 
 class SurfaceModel(Model):
@@ -218,8 +216,16 @@ class SurfaceModel(Model):
     def populate_modules(self):
         """Set the fields and modules."""
         super().populate_modules()
-        # factor on mono_normal_loss_mult, set each step by the decay callback
+        if self.config.background == "photo" and self.config.background_model == "none":
+            raise ValueError('`background="photo"` needs a background model.')
+        appearance = self.config.sdf_field.appearance
+        if self.config.iid_priors == "roughness" and appearance == "radiance":
+            raise ValueError('`iid_priors="roughness"` needs `sdf_field.appearance` "reflective" or "pbr".')
+        if self.config.iid_priors == "all" and appearance != "pbr":
+            raise ValueError('`iid_priors="all"` needs `sdf_field.appearance="pbr"`.')
+        # factors on mono_normal_loss_mult and curvature_loss_multi, set each step by their schedules
         self.mono_normal_scale = 1.0
+        self.curvature_loss_multi_factor = 1.0
 
         if self.config.scene_contraction_norm == "inf":
             order = float("inf")
@@ -238,6 +244,8 @@ class SurfaceModel(Model):
             use_average_appearance_embedding=self.config.use_average_appearance_embedding,
             device=self.kwargs.get("device"),
         )
+        if self.config.enable_progressive_hash_encoding:
+            self.field.save_hash_level_mask(self.config.level_init)
 
         # Collider
         if self.scene_box.collider_type == "near_far":
@@ -335,19 +343,9 @@ class SurfaceModel(Model):
             patch_size=self.config.patch_size,
             valid_angle_thres=self.config.patch_warp_angle_thres,
         )
-        self.ray_patch_warping = RayPatchWarping(
-            patch_size=self.config.patch_size,
-            valid_angle_thres=self.config.patch_warp_angle_thres,
-        )
-        # set by get_training_callbacks for datamanagers that mix images in a batch
-        self.patch_warp_views: PatchWarpViews | None = None
-        self.patch_warp_active = False
 
         # losses
-        if self.config.rgb_loss_type == "RelativeL1":
-            self.rgb_loss = RelativeL1Loss(eps=self.config.rgb_relative_eps)
-        else:
-            self.rgb_loss = LOSSES.get(self.config.rgb_loss_type, L1Loss)()
+        self.rgb_loss = LOSSES.get(self.config.rgb_loss_type, L1Loss)()
         self.s3im_loss = S3IM(
             s3im_kernel_size=self.config.s3im_kernel_size,
             s3im_stride=self.config.s3im_stride,
@@ -373,70 +371,77 @@ class SurfaceModel(Model):
         self, training_callback_attributes: TrainingCallbackAttributes
     ) -> list[TrainingCallback]:
         callbacks = super().get_training_callbacks(training_callback_attributes)
-        assert training_callback_attributes.pipeline is not None
-        datamanager = training_callback_attributes.pipeline.datamanager
-        # FlexibleDataManager brings its own source images and the model warps them in get_outputs_flexible
-        if self.config.patch_warp_loss_mult > 0.0 and not isinstance(datamanager, FlexibleDataManager):
-            if self.config.topk > self.config.patch_warp_num_sources:
-                raise ValueError(
-                    f"topk ({self.config.topk}) exceeds patch_warp_num_sources ({self.config.patch_warp_num_sources})"
-                )
-            self.patch_warp_views = self.load_patch_warp_views(datamanager.train_dataset)
-
-            def start_patch_warp(step: int):
-                self.patch_warp_active = step >= self.config.patch_warp_start_step
-
-            callbacks.append(
-                TrainingCallback(
-                    where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
-                    update_every_num_iters=1,
-                    func=start_patch_warp,
-                )
-            )
+        schedules = []
         if self.config.mono_normal_decay_end > 0:
 
             def set_mono_normal_scale(step: int) -> None:
-                self.mono_normal_scale = linear_decay(
-                    step, self.config.mono_normal_decay_start, self.config.mono_normal_decay_end
-                )
+                self.mono_normal_scale = linear_decay(step, self.config.mono_normal_decay_end)
 
-            callbacks.append(
-                TrainingCallback(
-                    where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
-                    update_every_num_iters=1,
-                    func=set_mono_normal_scale,
-                )
+            schedules.append(set_mono_normal_scale)
+        schedules += self._coarse_to_fine_schedules()
+        callbacks += [
+            TrainingCallback(
+                where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION], update_every_num_iters=1, func=func
             )
+            for func in schedules
+        ]
         return callbacks
 
-    def load_patch_warp_views(self, dataset: InputDataset) -> PatchWarpViews:
-        """The grayscale training images on the model's device, with their cameras and source views."""
-        images = torch.stack([dataset.get_image(i).mean(dim=-1) for i in range(len(dataset))]).to(self.device)
-        views = PatchWarpViews.from_cameras(dataset.cameras, images, self.config.patch_warp_num_sources)
-        CONSOLE.print(
-            f"Patch warping: {len(images)} grayscale images {tuple(images.shape[1:])} "
-            f"({images.numel() * images.element_size() / 2**20:.0f} MiB), {views.sources.shape[1]} source views each"
-        )
-        return views
+    def _coarse_to_fine_schedules(self) -> list:
+        """Per-step functions of Neuralangelo's coarse-to-fine schedules that are on, all paced by steps_per_level:
+        active hash levels, numerical-gradient step and curvature weight."""
+        config = self.config
+        schedules = []
+        if config.enable_progressive_hash_encoding:
 
-    def get_ray_patch_loss(self, outputs: dict, pixels: TensorType) -> TensorType:
-        """Multi-view NCC loss of a batch of rays from many images with (image, y, x) PIXELS [R, 3]."""
-        assert self.patch_warp_views is not None
-        field_outputs = outputs["field_outputs"]
-        with torch.autocast(device_type=self.device.type, enabled=False):
-            pixels = pixels.to(self.device)
-            points, normals, hit = get_intersection_points(
-                outputs["ray_samples"],
-                field_outputs[FieldHeadNames.SDF].float(),
-                field_outputs[FieldHeadNames.NORMAL].float(),
-                self.ray_patch_warping.patch_inside(pixels, self.patch_warp_views),
-            )
-            pixels = pixels[hit]
-            if 0 < self.config.patch_warp_max_rays < len(pixels):
-                keep = torch.randperm(len(pixels), device=pixels.device)[: self.config.patch_warp_max_rays]
-                points, normals, pixels = points[keep], normals[keep], pixels[keep]
-            patches, valid = self.ray_patch_warping(points, normals, pixels, self.patch_warp_views)
-            return self.patch_loss(patches, valid)
+            def set_mask(step: int) -> None:
+                self.field.update_mask(active_hash_levels(step, config.level_init, config.steps_per_level))
+
+            schedules.append(set_mask)
+        if not (config.enable_numerical_gradients_schedule or config.enable_curvature_loss_schedule):
+            return schedules
+
+        base_res, growth_factor, max_res = self.field.base_res, self.field.growth_factor, self.field.max_res
+
+        def cell_size(step: float) -> float:
+            """Cell size of the finest hash level reached at STEP, continuous in the step."""
+            return 1.0 / (base_res * growth_factor ** (step / config.steps_per_level))
+
+        if config.enable_numerical_gradients_schedule:
+
+            def set_delta(step: int) -> None:
+                # x4: the field divides points by 4 to map them onto the grid's [0, 1]
+                self.field.set_numerical_gradients_delta(4.0 * max(cell_size(step), 1.0 / (4.0 * max_res)))
+
+            schedules.append(set_delta)
+        if config.enable_curvature_loss_schedule:
+            warmup = config.curvature_loss_warmup_steps
+
+            def set_curvature_loss_multi_factor(step: int) -> None:
+                if step < warmup:
+                    self.curvature_loss_multi_factor = step / warmup
+                else:
+                    self.curvature_loss_multi_factor = max(cell_size(step - warmup), 1.0 / (10.0 * max_res)) * base_res
+
+            schedules.append(set_curvature_loss_multi_factor)
+        return schedules
+
+    def get_curvature_loss(self, outputs: dict) -> TensorType:
+        """Mean absolute Laplacian of the SDF at the samples, from the central differences the numerical gradients
+        sampled."""
+        delta = self.field.numerical_gradients_delta
+        centered_sdf = outputs["field_outputs"][FieldHeadNames.SDF]
+        surrounding_sdf = outputs["field_outputs"]["sampled_sdf"].reshape(centered_sdf.shape[:2] + (3, 2))
+        # ((a - b) / d - (b - c) / d) / d = (a + c - 2b) / d^2
+        curvature = (surrounding_sdf.sum(dim=-1) - 2 * centered_sdf) / (delta * delta)
+        return torch.abs(curvature).mean()
+
+    def get_scheduled_curvature_loss(self, outputs: dict) -> dict:
+        """The curvature loss term at the scheduled weight, empty when curvature_loss_multi is 0."""
+        if self.config.curvature_loss_multi <= 0.0:
+            return {}
+        weight = self.config.curvature_loss_multi * self.curvature_loss_multi_factor
+        return {"curvature_loss": self.get_curvature_loss(outputs) * weight}
 
     def get_param_groups(self) -> dict[str, list[Parameter]]:
         param_groups = {}
@@ -517,14 +522,10 @@ class SurfaceModel(Model):
             outputs["diffuse"] = self.renderer_rgb(rgb=field_outputs["diffuse"], weights=weights)
         if "specular" in field_outputs:
             outputs["specular"] = self.renderer_rgb(rgb=field_outputs["specular"], weights=weights)
-        if "tint" in field_outputs:
-            outputs["tint"] = self.renderer_rgb(rgb=field_outputs["tint"], weights=weights)
         if "roughness" in field_outputs:
             outputs["roughness"] = self.renderer_normal(semantics=field_outputs["roughness"], weights=weights)
         if "metallic" in field_outputs:
             outputs["metallic"] = self.renderer_normal(semantics=field_outputs["metallic"], weights=weights)
-        if "specular_scale" in field_outputs:
-            outputs["specular_scale"] = self.renderer_normal(semantics=field_outputs["specular_scale"], weights=weights)
         depth = self.renderer_depth(weights=weights, ray_samples=ray_samples)
         # the rendered depth is point-to-point distance and we should convert to depth
         depth = depth / ray_bundle.directions_norm
@@ -640,19 +641,20 @@ class SurfaceModel(Model):
             image = censor_clipped(image, rgb, self.config.rgb_clip_level)
         return self.rgb_loss(image, rgb)
 
-    def get_mask_and_prior_losses(self, outputs, batch, image: TensorType) -> dict:
+    def get_mask_and_prior_losses(self, outputs, batch) -> dict:
         """Foreground-mask, monocular normal and monocular depth losses, each gated by its multiplier and batch key.
         Models that build their own loss dict (bakedsdf) call this to share them."""
         loss_dict = {}
         # foreground mask loss
-        if "fg_mask" in batch and self.config.fg_mask_loss_mult > 0.0:
+        fg_mask_loss_mult = self.config.get_fg_mask_loss_mult()
+        if "fg_mask" in batch and fg_mask_loss_mult > 0.0:
             fg_label = batch["fg_mask"].float().to(self.device)
             # models with their own get_outputs (neus-acc) render the object alone into WEIGHTS
             acc = outputs["fg_accumulation"] if "fg_accumulation" in outputs else outputs["weights"].sum(dim=1)
             weights_sum = acc.float().clip(1e-3, 1.0 - 1e-3)
             # Binary cross-entropy written out: F.binary_cross_entropy refuses to run under autocast.
             bce = -(fg_label * weights_sum.log() + (1.0 - fg_label) * (1.0 - weights_sum).log()).mean()
-            loss_dict["fg_mask_loss"] = bce * self.config.fg_mask_loss_mult
+            loss_dict["fg_mask_loss"] = bce * fg_mask_loss_mult
 
         # monocular normal loss
         if "normal" in batch and self.config.mono_normal_loss_mult > 0.0:
@@ -661,9 +663,6 @@ class SurfaceModel(Model):
             weight = batch.get("normal_confidence")
             if weight is not None:
                 weight = weight.to(self.device).float()
-            if self.config.mono_normal_dark_gamma > 0.0:
-                dark = dark_pixel_weight(image.float(), self.config.mono_normal_dark_gamma)
-                weight = dark if weight is None else weight * dark
             loss_dict["normal_loss"] = (
                 monosdf_normal_loss(normal_pred, normal_gt, weight)
                 * self.config.mono_normal_loss_mult
@@ -699,25 +698,24 @@ class SurfaceModel(Model):
             # s3im loss
             if self.config.s3im_loss_mult > 0:
                 loss_dict["s3im_loss"] = self.s3im_loss(image, outputs["rgb"]) * self.config.s3im_loss_mult
-            loss_dict.update(self.get_mask_and_prior_losses(outputs, batch, image))
+            loss_dict.update(self.get_mask_and_prior_losses(outputs, batch))
+            loss_dict.update(self.get_scheduled_curvature_loss(outputs))
 
             # intrinsic-image priors on the material outputs, only where the prediction is valid
-            if "iid_valid" in batch:
+            if self.config.iid_priors != "none" and "iid_valid" in batch:
                 iid_valid = batch["iid_valid"].to(self.device).float()
-                if self.config.iid_albedo_loss_mult > 0.0:
+                mult = self.config.iid_loss_mult
+                names = ["roughness"]
+                if self.config.iid_priors == "all":
+                    names.append("metallic")
                     # The base colour's scale is tied to the unknown light scale, so match the prior's gain first.
                     albedo = batch["iid_albedo"].to(self.device).float()
                     loss_dict["iid_albedo_loss"] = (
-                        gain_aligned_l1_loss(outputs["diffuse"].float(), albedo, iid_valid)
-                        * self.config.iid_albedo_loss_mult
+                        gain_aligned_l1_loss(outputs["diffuse"].float(), albedo, iid_valid) * mult
                     )
-                for name, mult in (
-                    ("roughness", self.config.iid_roughness_loss_mult),
-                    ("metallic", self.config.iid_metallic_loss_mult),
-                ):
-                    if mult > 0.0:
-                        target = batch[f"iid_{name}"].to(self.device).float()
-                        loss_dict[f"iid_{name}_loss"] = (iid_valid * torch.abs(outputs[name] - target)).mean() * mult
+                for name in names:
+                    target = batch[f"iid_{name}"].to(self.device).float()
+                    loss_dict[f"iid_{name}_loss"] = (iid_valid * torch.abs(outputs[name] - target)).mean() * mult
 
             # sensor depth loss
             if "sensor_depth" in batch and (
@@ -738,10 +736,6 @@ class SurfaceModel(Model):
 
                 loss_dict["patch_loss"] = (
                     self.patch_loss(patches, patches_valid_mask) * self.config.patch_warp_loss_mult
-                )
-            elif self.patch_warp_active:
-                loss_dict["patch_loss"] = (
-                    self.get_ray_patch_loss(outputs, batch["indices"]) * self.config.patch_warp_loss_mult
                 )
 
             # sparse points sdf loss
@@ -770,17 +764,6 @@ class SurfaceModel(Model):
                     )
                     loss_dict["orientation_loss"] = rendered_orientation_loss.mean() * self.config.orientation_loss_mult
 
-            # roughness regularization losses (Ref-NeRF-style)
-            # outputs["roughness"] is already the rendered (alpha-weighted) roughness per ray
-            if "roughness" in outputs:
-                rendered_roughness = outputs["roughness"]  # shape: (num_rays, 1)
-
-                # sparsity loss: L1 penalty encourages low roughness (specular default)
-                if self.config.roughness_sparsity_loss_mult > 0.0:
-                    loss_dict["roughness_sparsity_loss"] = (
-                        rendered_roughness.mean() * self.config.roughness_sparsity_loss_mult
-                    )
-
         return loss_dict
 
     def get_metrics_dict(self, outputs, batch) -> dict:
@@ -788,6 +771,15 @@ class SurfaceModel(Model):
         image = batch["image"].to(self.device)
         rgb = outputs["rgb"].to(self.device)
         metrics_dict["psnr"] = self.psnr(rgb, image)
+        if self.training:
+            if self.config.enable_progressive_hash_encoding:
+                metrics_dict["activated_encoding"] = self.field.hash_encoding_mask.mean().item()
+            if self.config.enable_numerical_gradients_schedule:
+                metrics_dict["numerical_gradients_delta"] = self.field.numerical_gradients_delta
+            if self.config.curvature_loss_multi > 0.0:
+                metrics_dict["curvature_loss_multi"] = (
+                    self.curvature_loss_multi_factor * self.config.curvature_loss_multi
+                )
         return metrics_dict
 
     def get_image_metrics_and_images(

@@ -20,9 +20,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import torch
+from torch import Tensor
 
 from sdfstudio.models.neuralangelo import NeuralangeloModel, NeuralangeloModelConfig
-from sdfstudio.models.neus import NeuSModel
 
 
 @dataclass
@@ -49,42 +49,31 @@ class NeuS2Model(NeuralangeloModel):
 
     config: NeuS2ModelConfig
 
-    def get_loss_dict(self, outputs, batch, metrics_dict=None) -> dict:
-        # Bypass Neuralangelo's finite-difference curvature; start from plain NeuS losses.
-        loss_dict = NeuSModel.get_loss_dict(self, outputs, batch, metrics_dict)
+    def get_curvature_loss(self, outputs: dict) -> Tensor:
+        """Mean absolute Laplacian of the SDF at the samples, by double backward instead of finite differences."""
+        positions = outputs["ray_samples"].frustums.get_start_positions().view(-1, 3)
+        if self.field.spatial_distortion is not None:
+            positions = self.field.spatial_distortion(positions)
+        positions.requires_grad_(True)
 
-        if self.training and self.config.curvature_loss_multi > 0.0:
-            ray_samples = outputs["ray_samples"]
-            positions = ray_samples.frustums.get_start_positions().view(-1, 3)
+        with torch.enable_grad():
+            sdf = self.field.forward_geonetwork(positions)[:, :1]
+            grad = torch.autograd.grad(
+                outputs=sdf,
+                inputs=positions,
+                grad_outputs=torch.ones_like(sdf),
+                create_graph=True,
+                retain_graph=True,
+                only_inputs=True,
+            )[0]
+            # Trace of Hessian (Laplacian) via double backward.
+            lap = torch.autograd.grad(
+                outputs=grad,
+                inputs=positions,
+                grad_outputs=torch.ones_like(grad),
+                create_graph=False,
+                retain_graph=False,
+                only_inputs=True,
+            )[0]
 
-            if self.field.spatial_distortion is not None:
-                positions = self.field.spatial_distortion(positions)
-
-            positions.requires_grad_(True)
-
-            with torch.enable_grad():
-                sdf = self.field.forward_geonetwork(positions)[:, :1]
-                grad = torch.autograd.grad(
-                    outputs=sdf,
-                    inputs=positions,
-                    grad_outputs=torch.ones_like(sdf),
-                    create_graph=True,
-                    retain_graph=True,
-                    only_inputs=True,
-                )[0]
-                # Trace of Hessian (Laplacian) via double backward.
-                lap = torch.autograd.grad(
-                    outputs=grad,
-                    inputs=positions,
-                    grad_outputs=torch.ones_like(grad),
-                    create_graph=False,
-                    retain_graph=False,
-                    only_inputs=True,
-                )[0]
-
-            curvature = lap.sum(dim=-1, keepdim=True)
-            loss_dict["curvature_loss"] = (
-                curvature.abs().mean() * self.config.curvature_loss_multi * self.curvature_loss_multi_factor
-            )
-
-        return loss_dict
+        return lap.sum(dim=-1, keepdim=True).abs().mean()

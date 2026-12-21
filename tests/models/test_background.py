@@ -1,4 +1,5 @@
-"""Under the object collider, `background_past_object` lets the background field show behind the object's box."""
+"""`background`: photo backgrounds show the background field behind the object's box and train without the mask
+loss; cut-outs keep the background colour and the mask loss."""
 
 from __future__ import annotations
 
@@ -8,13 +9,14 @@ import torch
 from sdfstudio.cameras.rays import RayBundle
 from sdfstudio.data.scene_box import SceneBox
 from sdfstudio.field_components.field_heads import FieldHeadNames
+from sdfstudio.models.base_surface_model import SurfaceModelConfig
 from sdfstudio.models.neus_facto import NeuSFactoModel, NeuSFactoModelConfig
 
 NUM_SAMPLES = 16
 OBJECT_RGB = 0.25
 
 
-def _model(monkeypatch, background_past_object: bool, sdf_alpha: float) -> NeuSFactoModel:
+def _model(monkeypatch, background: str, sdf_alpha: float) -> NeuSFactoModel:
     """neus-facto under a 0.5-half-extent box, fields stubbed: the SDF has alpha SDF_ALPHA at every sample and colour
     OBJECT_RGB, the background field is opaque white."""
     scene_box = SceneBox(
@@ -23,7 +25,7 @@ def _model(monkeypatch, background_past_object: bool, sdf_alpha: float) -> NeuSF
         object_rotation=torch.eye(3),
         object_half_extents=torch.tensor([0.5, 0.5, 0.5]),
     )
-    config = NeuSFactoModelConfig(background_model="mlp", background_past_object=background_past_object)
+    config = NeuSFactoModelConfig(background_model="mlp", background=background)
     model = NeuSFactoModel(config=config, scene_box=scene_box, num_train_data=1, device="cpu")
     model.train()
 
@@ -65,15 +67,15 @@ def _model(monkeypatch, background_past_object: bool, sdf_alpha: float) -> NeuSF
 
 
 @pytest.mark.parametrize(
-    ("background_past_object", "sdf_alpha", "expected_rgb"),
+    ("background", "sdf_alpha", "expected_rgb"),
     [
-        pytest.param(True, 0.0, 1.0, id="empty-box-shows-background"),
-        pytest.param(True, 1.0, OBJECT_RGB, id="object-hides-background"),
-        pytest.param(False, 0.0, 0.0, id="off-keeps-background-colour"),
+        pytest.param("photo", 0.0, 1.0, id="empty-box-shows-background"),
+        pytest.param("photo", 1.0, OBJECT_RGB, id="object-hides-background"),
+        pytest.param("cutout", 0.0, 0.0, id="cutout-keeps-background-colour"),
     ],
 )
-def test_background_shows_behind_the_object_box(monkeypatch, background_past_object, sdf_alpha, expected_rgb):
-    model = _model(monkeypatch, background_past_object, sdf_alpha)
+def test_background_shows_behind_the_object_box(monkeypatch, background, sdf_alpha, expected_rgb):
+    model = _model(monkeypatch, background, sdf_alpha)
     rays = RayBundle(
         origins=torch.tensor([[0.0, 0.0, -3.0]]),
         directions=torch.tensor([[0.0, 0.0, 1.0]]),
@@ -85,3 +87,12 @@ def test_background_shows_behind_the_object_box(monkeypatch, background_past_obj
     outputs = model(rays)  # the collider bounds the ray to the box, z in [-0.5, 0.5]
 
     assert outputs["rgb"] == pytest.approx(torch.full((1, 3), expected_rgb), abs=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("background", "fg_mask_loss_mult", "expected"),
+    [("cutout", None, 0.01), ("photo", None, 0.0), ("photo", 0.5, 0.5), ("cutout", 0.0, 0.0)],
+)
+def test_the_mask_loss_follows_the_background_unless_set(background, fg_mask_loss_mult, expected):
+    config = SurfaceModelConfig(background=background, fg_mask_loss_mult=fg_mask_loss_mult)
+    assert config.get_fg_mask_loss_mult() == expected

@@ -24,6 +24,7 @@ from typing import Any
 import numpy as np
 import torch
 from torch import Tensor as TensorType
+from torch.nn import Parameter
 
 from sdfstudio.cameras.rays import RayBundle, RaySamples
 from sdfstudio.engine.callbacks import (
@@ -31,9 +32,7 @@ from sdfstudio.engine.callbacks import (
     TrainingCallbackAttributes,
     TrainingCallbackLocation,
 )
-from sdfstudio.engine.optimizers import ParamGroups
 from sdfstudio.field_components.field_heads import FieldHeadNames
-from sdfstudio.field_components.pbr import srgb_to_linear
 from sdfstudio.fields.density_fields import HashMLPDensityField
 from sdfstudio.model_components.losses import distortion_loss, interlevel_loss_zip
 from sdfstudio.model_components.ray_samplers import ProposalNetworkSampler
@@ -90,27 +89,6 @@ class NeuSFactoModelConfig(NeuSModelConfig):
     """initial beta for annealing function"""
     beta_anneal_end: float = 0.0002
     """final beta for annealing function"""
-    enable_numerical_gradients_schedule: bool = False
-    """whether to use numerical gradients delta schedule"""
-    enable_curvature_loss_schedule: bool = False
-    """whether to use curvature loss weight schedule"""
-    curvature_loss_multi: float = 0.0
-    """curvature loss weight"""
-    curvature_loss_warmup_steps: int = 20_000
-    """curvature loss warmup steps"""
-    steps_per_level: int = 10_000
-    """steps per level of multi-resolution hash encoding"""
-    pbr_ndf_specular_loss_mult: float = 0.0
-    """PBR-NeRF NDF-weighted specular loss (Wu et al., CVPR 2025), needs sdf_field.color_model="pbr".
-
-    The paper's softmax over incident directions sums to one and its diffuse lobe does not depend on the direction,
-    so the loss is exactly a penalty on the diffuse lobe; it is applied as the weight-composited mean of
-    (1 - metallic) * base colour (linear). The paper's settings correspond to about 6e-4 (synthetic) and 1.2e-5
-    (DTU) on this scale. Pushes highlights out of the base colour and into the specular lobe."""
-    background_past_object: bool = False
-    """With the object collider, render the background field where each ray leaves the object's box, from there
-    to `far_plane_bg`, with the transmittance the SDF leaves. Photo backgrounds then need no geometry inside the
-    box. Off, rays end at the box and the remainder is `background_color`, which suits cut-outs."""
 
 
 class NeuSFactoModel(NeuSModel):
@@ -128,12 +106,9 @@ class NeuSFactoModel(NeuSModel):
         model_device = str(self.kwargs.get("device") or "")
 
         self.density_fns = []
-        if self.config.pbr_ndf_specular_loss_mult > 0.0 and self.config.sdf_field.color_model != "pbr":
-            raise ValueError("`pbr_ndf_specular_loss_mult` needs `sdf_field.color_model='pbr'`.")
-        if self.config.background_past_object and (
-            self.scene_box.collider_type != "object" or self.config.background_model == "none"
-        ):
-            raise ValueError("`background_past_object` needs the object collider and a background model.")
+        # Photo backgrounds under the object collider: rays end at the object's box, and the background field
+        # renders from there with the transmittance the SDF leaves, so the box needs no geometry for them.
+        self.background_past_box = self.config.background == "photo" and self.scene_box.collider_type == "object"
         num_prop_nets = self.config.num_proposal_iterations
         # Build the proposal network(s)
         self.proposal_networks = torch.nn.ModuleList()
@@ -175,7 +150,7 @@ class NeuSFactoModel(NeuSModel):
             update_sched=update_schedule,
         )
 
-    def get_param_groups(self) -> ParamGroups:
+    def get_param_groups(self) -> dict[str, list[Parameter]]:
         param_groups = super().get_param_groups()
         param_groups["proposal_networks"] = list(self.proposal_networks.parameters())
         return param_groups
@@ -241,62 +216,6 @@ class NeuSFactoModel(NeuSModel):
                 )
             )
 
-        # schedule the delta in numerical gradients computation
-        max_res = self.field.max_res
-        base_res = self.field.base_res
-        growth_factor = self.field.growth_factor
-
-        steps_per_level = self.config.steps_per_level
-
-        init_delta = 1.0 / base_res
-        1.0 / max_res
-
-        # compute the delta based on level
-        if self.config.enable_numerical_gradients_schedule:
-
-            def set_delta(step):
-                delta = 1.0 / (base_res * growth_factor ** (step / steps_per_level))
-                delta = max(1.0 / (4.0 * max_res), delta)
-                self.field.set_numerical_gradients_delta(
-                    delta * 4.0
-                )  # TODO because we divide 4 to normalize points to [0, 1]
-
-            callbacks.append(
-                TrainingCallback(
-                    where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
-                    update_every_num_iters=1,
-                    func=set_delta,
-                )
-            )
-
-        # the hash level mask is scheduled by NeuSModel
-        # schedule the curvature loss weight
-        # linear warmup for 5000 steps to 5e-4 and then decay as delta
-        self.curvature_loss_multi_factor = 1.0
-        if self.config.enable_curvature_loss_schedule:
-
-            def set_curvature_loss_mult_factor(step):
-                if step < self.config.curvature_loss_warmup_steps:
-                    factor = step / self.config.curvature_loss_warmup_steps
-                else:
-                    delta = 1.0 / (
-                        base_res * growth_factor ** ((step - self.config.curvature_loss_warmup_steps) / steps_per_level)
-                    )
-                    delta = max(1.0 / (max_res * 10.0), delta)
-                    factor = delta / init_delta
-
-                self.curvature_loss_multi_factor = factor
-
-            callbacks.append(
-                TrainingCallback(
-                    where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
-                    update_every_num_iters=1,
-                    func=set_curvature_loss_mult_factor,
-                )
-            )
-
-        # TODO switch to analytic gradients after delta is small enough?
-
         return callbacks
 
     def sample_and_forward_field(self, ray_bundle: RayBundle):
@@ -307,7 +226,7 @@ class NeuSFactoModel(NeuSModel):
         # The merge replaces samples outside the unit sphere, and the object collider keeps every sample of a
         # ray that meets the box inside it: with the background behind the box the merge would only cost a
         # background pass over all samples.
-        if self.config.background_model != "none" and not self.config.background_past_object:
+        if self.config.background_model != "none" and not self.background_past_box:
             field_outputs = self.forward_background_field_and_merge(ray_samples, field_outputs)
 
         alphas = field_outputs[FieldHeadNames.ALPHA]
@@ -325,7 +244,7 @@ class NeuSFactoModel(NeuSModel):
             "weights_list": weights_list,
             "ray_samples_list": ray_samples_list,
         }
-        if self.config.background_past_object:
+        if self.background_past_box:
             # what the box lets through; get_outputs renders the background field behind it
             samples_and_field_outputs["bg_transmittance"] = (1.0 - weights.sum(dim=-2)).clamp_min(0.0)
         return samples_and_field_outputs
@@ -343,40 +262,12 @@ class NeuSFactoModel(NeuSModel):
                 assert metrics_dict is not None and "distortion" in metrics_dict
                 loss_dict["distortion_loss"] = self.config.distortion_loss_mult * metrics_dict["distortion"]
 
-        # curvature loss
-        if self.training and self.config.curvature_loss_multi > 0.0:
-            delta = self.field.numerical_gradients_delta
-            centered_sdf = outputs["field_outputs"][FieldHeadNames.SDF]
-            sourounding_sdf = outputs["field_outputs"]["sampled_sdf"]
-
-            sourounding_sdf = sourounding_sdf.reshape(centered_sdf.shape[:2] + (3, 2))
-
-            # (a - b)/d - (b -c)/d = (a + c - 2b)/d
-            # ((a - b)/d - (b -c)/d)/d = (a + c - 2b)/(d*d)
-            curvature = (sourounding_sdf.sum(dim=-1) - 2 * centered_sdf) / (delta * delta)
-            loss_dict["curvature_loss"] = (
-                torch.abs(curvature).mean() * self.config.curvature_loss_multi * self.curvature_loss_multi_factor
-            )
-
-        if self.training and self.config.pbr_ndf_specular_loss_mult > 0.0:
-            field_outputs = outputs["field_outputs"]
-            diffuse_lobe = (1.0 - field_outputs["metallic"]) * srgb_to_linear(field_outputs["diffuse"])
-            fg_weights = self._foreground_weights(outputs["weights"], outputs["ray_samples"])
-            loss_dict["pbr_ndf_specular_loss"] = (
-                self.config.pbr_ndf_specular_loss_mult * (fg_weights * diffuse_lobe).sum(dim=-2).mean()
-            )
-
         return loss_dict
 
     def get_metrics_dict(self, outputs, batch) -> dict:
         metrics_dict = super().get_metrics_dict(outputs, batch)
 
         if self.training:
-            # training statistics
-            metrics_dict["activated_encoding"] = self.field.hash_encoding_mask.mean().item()
-            metrics_dict["numerical_gradients_delta"] = self.field.numerical_gradients_delta
-            metrics_dict["curvature_loss_multi"] = self.curvature_loss_multi_factor * self.config.curvature_loss_multi
-
             # distortion loss over proposal + main samples
             if self.config.distortion_loss_mult > 0.0:
                 metrics_dict["distortion"] = distortion_loss(

@@ -123,11 +123,10 @@ def test_train():
 @pytest.mark.slow
 @torch.amp.autocast("cuda", enabled=False)
 def test_train_pbr_occlusion():
-    """neus-facto trains with the PBR colour model, its specular loss and occlusion-aware deferred shading."""
+    """neus-facto trains with the PBR appearance and occlusion-aware deferred shading."""
     config = set_reduced_config(copy.deepcopy(method_configs["neus-facto"]))
-    config.pipeline.model.sdf_field.color_model = "pbr"
+    config.pipeline.model.sdf_field.appearance = "pbr"
     config.pipeline.model.pbr_occlusion = True
-    config.pipeline.model.pbr_ndf_specular_loss_mult = 5e-4
     with tempfile.TemporaryDirectory(prefix="sdfstudio-test-") as tmpdir:
         config.output_dir = Path(tmpdir)
         config.experiment_name = "pytest-pbr"

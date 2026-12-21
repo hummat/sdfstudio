@@ -17,7 +17,7 @@ NUM_RAYS = 32
 def fixture_model():
     torch.manual_seed(0)
     field = SDFFieldConfig(
-        color_model="pbr",
+        appearance="pbr",
         use_grid_feature=True,
         num_layers=2,
         hidden_dim=16,

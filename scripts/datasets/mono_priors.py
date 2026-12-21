@@ -39,7 +39,7 @@ the model gives no normal. Sets `normal_path` per frame; train with
 iid: Marigold-IID appearance to <data>/iid/<image stem>.npz with float16 `albedo` (H, W, 3; sRGB in
 [0, 1] as the model predicts it), `roughness` and `metallic` (H, W; in [0, 1]) and `valid` (H, W; the
 mask eroded by 2 px inside the crop). Sets `iid_path` per frame; train with
-`--pipeline.model.iid-{albedo,roughness,metallic}-loss-mult`.
+`--pipeline.model.iid-priors {roughness,all}`.
 """
 
 from __future__ import annotations
