@@ -81,13 +81,9 @@ class BakedSDFModelConfig(VolSDFModelConfig):
     use_single_jitter: bool = True
     """Whether use single jitter or not for the proposal networks."""
     use_anneal_beta: bool = True
-    """whether to use anneal beta"""
     beta_anneal_max_num_iters: int = 250000
-    """Max num iterations for the annealing of beta in laplacian density."""
     beta_anneal_init: float = 0.1
-    """Initial value of beta for the annealing of beta in laplacian density."""
     beta_anneal_end: float = 0.001
-    """End value of beta for the annealing of beta in laplacian density."""
     use_anneal_eikonal_weight: bool = False
     """whether to use annealing for eikonal loss weight"""
     eikonal_anneal_max_num_iters: int = 250000
@@ -207,26 +203,6 @@ class BakedSDFFactoModel(VolSDFModel):
                     where_to_run=[TrainingCallbackLocation.AFTER_TRAIN_ITERATION],
                     update_every_num_iters=1,
                     func=self.proposal_sampler.step_cb,
-                )
-            )
-
-        if self.config.use_anneal_beta:
-            # anneal the beta of volsdf before each training iterations
-            M = self.config.beta_anneal_max_num_iters
-            beta_init = self.config.beta_anneal_init
-            beta_end = self.config.beta_anneal_end
-
-            def set_beta(step):
-                # bakedsdf's beta schedule
-                train_frac = np.clip(step / M, 0, 1)
-                beta = beta_init / (1 + (beta_init - beta_end) / beta_end * (train_frac**0.8))
-                self.field.laplace_density.beta.data[...] = beta
-
-            callbacks.append(
-                TrainingCallback(
-                    where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
-                    update_every_num_iters=1,
-                    func=set_beta,
                 )
             )
 

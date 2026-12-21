@@ -174,6 +174,15 @@ class SurfaceModelConfig(ModelConfig):
     """Raise the curvature weight linearly over curvature_loss_warmup_steps, then shrink it with the hash cell size."""
     curvature_loss_warmup_steps: int = 5000
     """Warmup steps of the curvature weight under enable_curvature_loss_schedule."""
+    use_anneal_beta: bool = False
+    """Shrink beta, the width of the SDF-to-opacity conversion (the Laplace scale of the VolSDF methods, 1 / s_val of
+    the NeuS methods), on BakedSDF's schedule instead of learning it. UniSurf has no such width."""
+    beta_anneal_max_num_iters: int = 1000_000
+    """Step at which beta reaches beta_anneal_end."""
+    beta_anneal_init: float = 0.05
+    """Beta at step 0 under use_anneal_beta."""
+    beta_anneal_end: float = 0.0002
+    """Beta from step beta_anneal_max_num_iters on under use_anneal_beta."""
     sdf_field: SDFFieldConfig = field(default_factory=SDFFieldConfig)
     """Config for SDF Field"""
     background_model: Literal["grid", "mlp", "none"] = "mlp"
@@ -253,6 +262,10 @@ class SurfaceModel(Model):
         )
         if self.config.enable_progressive_hash_encoding:
             self.field.save_hash_level_mask(self.config.level_init)
+        if self.config.use_anneal_beta:
+            # frozen rather than left out of the param groups, so optimizer states of older checkpoints still load
+            self.field.laplace_density.beta.requires_grad_(False)
+            self.field.deviation_network.variance.requires_grad_(False)
 
         # Collider
         if self.scene_box.collider_type == "near_far":
@@ -385,6 +398,15 @@ class SurfaceModel(Model):
                 self.mono_normal_scale = linear_decay(step, self.config.mono_normal_decay_end)
 
             schedules.append(set_mono_normal_scale)
+        if self.config.use_anneal_beta:
+            beta_init, beta_end = self.config.beta_anneal_init, self.config.beta_anneal_end
+
+            def set_beta(step: int) -> None:
+                # BakedSDF's schedule
+                train_frac = min(step / self.config.beta_anneal_max_num_iters, 1.0)
+                self.field.set_beta(beta_init / (1 + (beta_init - beta_end) / beta_end * train_frac**0.8))
+
+            schedules.append(set_beta)
         schedules += self._coarse_to_fine_schedules()
         callbacks += [
             TrainingCallback(

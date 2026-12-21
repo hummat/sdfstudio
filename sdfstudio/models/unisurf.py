@@ -67,6 +67,8 @@ class UniSurfModel(SurfaceModel):
 
         # can't use eikonal loss in Unisurf? or we could use learnable paramter to transform sdf to occupancy
         assert self.config.eikonal_loss_mult == 0.0
+        if self.config.use_anneal_beta:
+            raise ValueError("`use_anneal_beta` has nothing to anneal: UniSurf's SDF-to-occupancy slope is fixed.")
 
         self.sampler = UniSurfSampler(
             num_samples_interval=self.config.num_samples_interval,

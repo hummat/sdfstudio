@@ -451,6 +451,11 @@ class SDFField(Field):
         """Set the anneal value for the proposal network."""
         self._cos_anneal_ratio = anneal
 
+    def set_beta(self, beta: float) -> None:
+        """Set the width of the SDF-to-opacity conversion: the Laplace scale of VolSDF, 1 / s_val of NeuS."""
+        self.laplace_density.beta.data.fill_(beta)
+        self.deviation_network.variance.data.fill_(-math.log(beta) / 10.0)
+
     def update_mask(self, level: int):
         self.hash_encoding_mask[:] = 1.0
         self.hash_encoding_mask[level * self.features_per_level :] = 0

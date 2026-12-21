@@ -679,6 +679,21 @@ warrior-horseback -0.006 / -0.000; 300 steps per level tarian -0.024 / -0.037, w
 ``neuralangelo`` (a knight, 20k steps), plain numerical gradients reached F@0.1 0.975 and the coarse-to-fine schedule
 0.883, and the curvature loss changed nothing measurable (0.885 vs 0.883). Not recommended for object captures.
 
+## Beta Annealing
+
+``--pipeline.model.use-anneal-beta True`` (default False; True in ``bakedsdf``, ``bakedsdf-mlp``, ``bakedangelo`` and
+``neus-facto-angelo``, as before) with ``beta-anneal-init`` (0.05), ``beta-anneal-end`` (0.0002) and
+``beta-anneal-max-num-iters`` (1000000; the BakedSDF methods set their own values). ``beta`` is the width of the
+SDF-to-opacity conversion: the Laplace scale of the VolSDF methods and ``1 / s_val`` of the NeuS methods. By default it
+is learned. With this option it follows BakedSDF's schedule from ``beta-anneal-init`` to ``beta-anneal-end`` and the
+optimizer leaves it alone. Set ``beta-anneal-max-num-iters`` to the length of your run: under the default of one
+million steps, a 10k run ends at a ``beta`` of 0.007. The UniSurf methods refuse the option, since their slope is fixed.
+
+Why: a learned ``beta`` can stall at a soft surface, and BakedSDF ([arXiv:2302.14859](https://arxiv.org/abs/2302.14859))
+schedules it instead.
+
+Not measured yet on the methods that learn ``beta`` by default.
+
 ## Traced Occlusion on NeuS
 
 ``--pipeline.model.pbr-occlusion True`` (default False; needs ``--pipeline.model.sdf-field.appearance pbr``), with
