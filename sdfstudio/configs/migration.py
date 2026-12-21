@@ -27,7 +27,7 @@ from typing import Any
 
 import yaml
 
-from sdfstudio.configs.base_config import Config
+from sdfstudio.configs.base_config import Config, LiveConfig
 from sdfstudio.data.datamanagers.base_datamanager import FlexibleDataManagerConfig
 from sdfstudio.fields.sdf_field import SDFFieldConfig
 from sdfstudio.models.base_surface_model import SurfaceModelConfig
@@ -85,6 +85,8 @@ def migrate_config(config: Config) -> Config:
     Raises:
         ValueError: when CONFIG relies on a removed option, naming each one.
     """
+    if not hasattr(config, "live"):
+        config.live = LiveConfig()  # save_config leaves it out
     model = config.pipeline.model
     if not isinstance(model, SurfaceModelConfig):
         return config
