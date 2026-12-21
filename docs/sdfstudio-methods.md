@@ -469,9 +469,47 @@ The monocular normal consistency loss is proposed in MonoSDF and uses normals pr
 
 `--pipeline.model.mono-normal-decay-start S --pipeline.model.mono-normal-decay-end E` keeps the normal loss at its full weight up to step S, then lowers it linearly to 0 at step E and holds it there (E = 0, the default, keeps the weight constant). The prior then shapes the surface early and photometry alone refines it late. Motivation: a constant 0.05 helped a real scan but cost a synthetic figure its fine detail (F@0.1 0.975 to 0.866) and smoothed small studs, as Marigold normals on such figures are off by a median of 18 to 28 degrees against ground truth, and more where the image shows texture or shading edges. Ending the decay at NeuS's `anneal-end` (e.g. 0 to 5000 of 10000 steps) leaves the sharp phase of training to the photometric loss.
 
+### Normal Priors for Object Captures
+
+`scripts/datasets/mono_priors.py normals DATA_DIR --model MODEL` predicts a normal map and a per-pixel confidence for every image of nerfstudio-format data whose images are RGBA with the object mask in alpha, and sets each frame's `normal_path` (see [the data docs](sdfstudio-data.md)). Each model writes to its own `normals-<model>/` dir, and the confidence is 0 off the object's mask eroded by 2 px. The models:
+
+- `moge3`: [MoGe-3](https://github.com/microsoft/MoGe) ViT-g normals, with the confidence Metric3D v2 predicts for the same pixels. The script writes the `metric3d` priors first and then runs MoGe-3, since the two models do not fit a 12 GB GPU together.
+- `metric3d`: [Metric3D v2](https://github.com/YvanYin/Metric3D) ViT-giant2 normals, with confidence kappa / (kappa + 10) from the concentration kappa its normal head predicts.
+- `marigold` (the default): [Marigold](https://github.com/prs-eth/Marigold) normals v1.1, with a confidence from the spread of a 3-sample ensemble.
+
+We recommend `moge3` with the decay:
+
+```
+uv run scripts/datasets/mono_priors.py normals data/my-object --model moge3
+sdf-train ... --pipeline.model.mono-normal-loss-mult 0.064 --pipeline.model.mono-normal-decay-end 5000
+```
+
+`metric3d` takes the same weight and decay, `marigold` 0.05 with the same decay. The MoGe-3 and Metric3D confidences average 0.78 of Marigold's, so 0.064 puts about as much weight on them as 0.05 puts on Marigold.
+
+Measured on the grid recipe (NeuS on a hash grid, PBR colour, real photos cropped to the object) with the decay ending at step 5000, F@0.1 / F@0.05 on the ground-truth surface the training cameras see, against the same recipe without a prior:
+
+| prior and weight | steps | tarian | warrior-horseback | c3po |
+|---|---|---|---|---|
+| `moge3`, 0.064 | 10k | +0.011 / +0.014 (seed 7: +0.015 / +0.019) | +0.015 / +0.026 | +0.003 / +0.003 |
+| `moge3`, 0.064 | 20k | +0.006 / +0.007, +0.007 / +0.009 | +0.008 / +0.010, +0.007 / +0.012 | |
+| `metric3d`, 0.064 | 10k | -0.004 / -0.004 | +0.010 / +0.010 | |
+| `marigold`, 0.05 | 10k | +0.000 / +0.000 | +0.010 / +0.015 | |
+| `marigold`, 0.05 | 20k | -0.003 (F@0.1) | +0.007 / +0.009 | |
+| `marigold`, 0.05, no decay | 10k | -0.024 / -0.060 | -0.088 / -0.180 | |
+
+Rows without a seed use seed 42. The 20k rows hold one comparison each against controls at seeds 42 and 7, and the controls' seed spread is 0.002 to 0.004 F@0.1. c3po is a real capture of black glossy plastic. On warrior-horseback at 10k, `moge3` also raises normal consistency by 0.018 and lowers the 90th-percentile accuracy from 0.283 to 0.126 mm. A weight that followed image texture lost as well.
+
+Against the reference normals on the training frames, MoGe-3 has a median angular error of 17.2, 14.1 and 21.6 degrees (tarian, warrior-horseback, c3po) and Marigold 23.2, 18.3 and 22.7. Inside tarian's deep recesses every model we tried is off by 36 to 44 degrees, which we take as the reason a constant weight costs fine detail.
+
+The script lists its dependencies as uv inline metadata (diffusers for Marigold, MoGe at a pinned commit, mmengine and timm for Metric3D's torch.hub code, also at a pinned commit), so `uv run` installs them into an environment of its own. The first run of a model downloads its weights, about 5 GB each. Licences of the weights:
+
+- MoGe-3 (`microsoft/moge-3-vitg`): [CC BY-NC-SA 4.0](https://huggingface.co/microsoft/moge-3-vitg), non-commercial use only. The MoGe code is [MIT](https://github.com/microsoft/MoGe/blob/main/LICENSE), its DINOv2 modules Apache 2.0.
+- Metric3D v2 (`JUGGHM/Metric3D` on Hugging Face): the weights repo states no licence. The code is [BSD 2-Clause](https://github.com/YvanYin/Metric3D/blob/main/LICENSE), and the [README](https://github.com/YvanYin/Metric3D#license-and-contact) asks for commercial inquiries to go to the authors. `moge3` uses both models, so its terms are MoGe-3's plus this.
+- Marigold (`prs-eth/marigold-normals-v1-1`, also `prs-eth/marigold-iid-appearance-v1-1` for `iid`): [CreativeML Open RAIL++-M](https://huggingface.co/prs-eth/marigold-normals-v1-1), which allows commercial use under its use restrictions. The code is [Apache 2.0](https://github.com/prs-eth/Marigold/blob/main/LICENSE.txt). Marigold is the choice where the MoGe-3 terms rule a use out.
+
 ## Intrinsic-Image Priors
 
-With `iid_path` in the frames (`scripts/datasets/marigold_priors.py iid`), the nerfstudio dataparser loads Marigold-IID albedo, roughness and metallic maps. `--pipeline.model.iid-albedo-loss-mult` pulls the rendered base colour (the field's `diffuse` output) towards the albedo after matching its per-channel gain, since the base colour's scale is tied to the unknown light; `iid-roughness-loss-mult` and `iid-metallic-loss-mult` pull the rendered roughness and metallic towards theirs. Each is an L1 over the pixels the prior marks valid.
+With `iid_path` in the frames (`scripts/datasets/mono_priors.py iid`), the nerfstudio dataparser loads Marigold-IID albedo, roughness and metallic maps. `--pipeline.model.iid-albedo-loss-mult` pulls the rendered base colour (the field's `diffuse` output) towards the albedo after matching its per-channel gain, since the base colour's scale is tied to the unknown light; `iid-roughness-loss-mult` and `iid-metallic-loss-mult` pull the rendered roughness and metallic towards theirs. Each is an L1 over the pixels the prior marks valid.
 
 ## Multi-view Photometric Consistency
 
