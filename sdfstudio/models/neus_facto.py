@@ -133,6 +133,10 @@ class NeuSFactoModelConfig(NeuSModelConfig):
     """Distance (scene units) along the normal at which tracing starts, to escape the surface it leaves."""
     pbr_occlusion_hit_eps: float = 0.005
     """SDF value (scene units) below which a traced ray counts as occluded; also the minimum step length."""
+    background_past_object: bool = False
+    """With the object collider, render the background field where each ray leaves the object's box, from there
+    to `far_plane_bg`, with the transmittance the SDF leaves. Photo backgrounds then need no geometry inside the
+    box. Off, rays end at the box and the remainder is `background_color`, which suits cut-outs."""
 
 
 class NeuSFactoModel(NeuSModel):
@@ -156,6 +160,10 @@ class NeuSFactoModel(NeuSModel):
             raise ValueError("`pbr_occlusion` and `pbr_ndf_specular_loss_mult` need `sdf_field.color_model='pbr'`.")
         if self.config.pbr_occlusion:
             self.indirect_light = IndirectLight()
+        if self.config.background_past_object and (
+            self.scene_box.collider_type != "object" or self.config.background_model == "none"
+        ):
+            raise ValueError("`background_past_object` needs the object collider and a background model.")
         num_prop_nets = self.config.num_proposal_iterations
         # Build the proposal network(s)
         self.proposal_networks = torch.nn.ModuleList()
@@ -408,7 +416,10 @@ class NeuSFactoModel(NeuSModel):
 
         field_outputs = self.field(ray_samples, return_alphas=True)
 
-        if self.config.background_model != "none":
+        # The merge replaces samples outside the unit sphere, and the object collider keeps every sample of a
+        # ray that meets the box inside it: with the background behind the box the merge would only cost a
+        # background pass over all samples.
+        if self.config.background_model != "none" and not self.config.background_past_object:
             field_outputs = self.forward_background_field_and_merge(ray_samples, field_outputs)
 
         alphas = field_outputs[FieldHeadNames.ALPHA]
@@ -426,6 +437,9 @@ class NeuSFactoModel(NeuSModel):
             "weights_list": weights_list,
             "ray_samples_list": ray_samples_list,
         }
+        if self.config.background_past_object:
+            # what the box lets through; get_outputs renders the background field behind it
+            samples_and_field_outputs["bg_transmittance"] = (1.0 - weights.sum(dim=-2)).clamp_min(0.0)
         return samples_and_field_outputs
 
     def get_loss_dict(self, outputs, batch, metrics_dict=None):
