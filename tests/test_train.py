@@ -60,6 +60,8 @@ def set_reduced_config(config: Config):
     config.pipeline.datamanager.eval_num_rays_per_batch = 16
     # Eval at full resolution: half of the 50x50 test image is too small for LPIPS's AlexNet.
     config.pipeline.datamanager.eval_camera_res_scale_factor = 1.0
+    # The test images carry no 'fg_mask', which foreground-weighted sampling (neus-grid) needs.
+    config.pipeline.datamanager.train_fg_sample_fraction = 0.0
 
     # use tensorboard logging instead of wandb
     config.vis = "tensorboard"
