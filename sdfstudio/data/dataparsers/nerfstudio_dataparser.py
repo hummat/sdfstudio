@@ -33,6 +33,7 @@ from sdfstudio.data.dataparsers.base_dataparser import (
     DataParserConfig,
     DataparserOutputs,
 )
+from sdfstudio.data.dataparsers.sdfstudio_dataparser import get_sparse_sfm_points
 from sdfstudio.data.scene_box import SceneBox
 from sdfstudio.utils.io import load_from_json
 
@@ -113,6 +114,7 @@ class Nerfstudio(DataParser):
         mask_filenames = []
         normal_filenames = []
         iid_filenames = []
+        sfm_points = []
         poses = []
         num_skipped_image_filenames = 0
 
@@ -183,6 +185,9 @@ class Nerfstudio(DataParser):
                 normal_filenames.append(self.config.data / frame["normal_path"])
             if "iid_path" in frame:
                 iid_filenames.append(self.config.data / frame["iid_path"])
+            if "sfm_sparse_points_view" in frame:
+                points = np.loadtxt(self.config.data / frame["sfm_sparse_points_view"], dtype=np.float32, ndmin=2)
+                sfm_points.append(torch.from_numpy(points))
         if num_skipped_image_filenames >= 0:
             CONSOLE.log(f"Skipping {num_skipped_image_filenames} files in dataset split {split}.")
         assert len(image_filenames) != 0, """
@@ -195,6 +200,7 @@ class Nerfstudio(DataParser):
         """
         assert len(normal_filenames) in (0, len(image_filenames)), "normal_path must be set for every frame or none"
         assert len(iid_filenames) in (0, len(image_filenames)), "iid_path must be set for every frame or none"
+        assert len(sfm_points) in (0, len(image_filenames)), "sfm_sparse_points_view must be set for all frames or none"
 
         # filter image_filenames and poses based on train/eval split percentage
         num_images = len(image_filenames)
@@ -256,6 +262,8 @@ class Nerfstudio(DataParser):
 
             scale_factor *= self.config.scale_factor
         poses[:, :3, 3] *= scale_factor
+        # The points are in the frame of the poses above, so they take the same rotation, shift and scale.
+        sfm_points = [(p @ transform_matrix[:3, :3].T + transform_matrix[:3, 3]) * scale_factor for p in sfm_points]
 
         camera_distances = torch.norm(poses[:, :3, 3], dim=1)
         near_plane = float(camera_distances.min())
@@ -268,6 +276,7 @@ class Nerfstudio(DataParser):
         poses = poses[indices]
         normal_filenames = [normal_filenames[i] for i in indices] if normal_filenames else []
         iid_filenames = [iid_filenames[i] for i in indices] if iid_filenames else []
+        sfm_points = [sfm_points[i] for i in indices] if sfm_points else []
 
         # in x,y,z order
         # assumes that the scene is centered at the origin
@@ -347,6 +356,8 @@ class Nerfstudio(DataParser):
             }
         if iid_filenames:
             additional_inputs["iid"] = {"func": load_iid, "kwargs": {"filenames": iid_filenames}}
+        if sfm_points:
+            additional_inputs["sfm_points"] = {"func": get_sparse_sfm_points, "kwargs": {"sfm_points": sfm_points}}
         if meta.get("fg_mask_from_alpha", False):
             # The RGBA images' background is black, so without the mask a dark surface is free to vanish.
             additional_inputs["fg_mask"] = {"func": load_alpha_mask, "kwargs": {"filenames": image_filenames}}

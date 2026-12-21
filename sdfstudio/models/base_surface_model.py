@@ -131,6 +131,9 @@ class SurfaceModelConfig(ModelConfig):
     """Sensor depth sdf loss multiplier."""
     sparse_points_sdf_loss_mult: float = 0.0
     """sparse point sdf loss multiplier"""
+    sparse_points_sdf_decay_end: int = 0
+    """Step at which the sparse point sdf loss's weight, falling linearly from its full value at step 0, reaches 0.
+    0 keeps the weight constant."""
     s3im_loss_mult: float = 0.0
     """S3IM loss multiplier."""
     s3im_kernel_size: int = 4
@@ -239,8 +242,10 @@ class SurfaceModel(Model):
             raise ValueError('`iid_priors="roughness"` needs `sdf_field.appearance` "reflective" or "pbr".')
         if self.config.iid_priors == "all" and appearance != "pbr":
             raise ValueError('`iid_priors="all"` needs `sdf_field.appearance="pbr"`.')
-        # factors on mono_normal_loss_mult and curvature_loss_multi, set each step by their schedules
+        # factors on mono_normal_loss_mult, sparse_points_sdf_loss_mult and curvature_loss_multi, set each step by
+        # their schedules
         self.mono_normal_scale = 1.0
+        self.sparse_points_sdf_scale = 1.0
         self.curvature_loss_multi_factor = 1.0
 
         if self.config.scene_contraction_norm == "inf":
@@ -407,6 +412,12 @@ class SurfaceModel(Model):
                 self.field.set_beta(beta_init / (1 + (beta_init - beta_end) / beta_end * train_frac**0.8))
 
             schedules.append(set_beta)
+        if self.config.sparse_points_sdf_decay_end > 0:
+
+            def set_sparse_points_sdf_scale(step: int) -> None:
+                self.sparse_points_sdf_scale = linear_decay(step, self.config.sparse_points_sdf_decay_end)
+
+            schedules.append(set_sparse_points_sdf_scale)
         schedules += self._coarse_to_fine_schedules()
         callbacks += [
             TrainingCallback(
@@ -775,7 +786,9 @@ class SurfaceModel(Model):
                 sparse_sfm_points = batch["sparse_sfm_points"].to(self.device)
                 sparse_sfm_points_sdf = self.field.forward_geonetwork(sparse_sfm_points)[:, 0].contiguous()
                 loss_dict["sparse_sfm_points_sdf_loss"] = (
-                    torch.mean(torch.abs(sparse_sfm_points_sdf)) * self.config.sparse_points_sdf_loss_mult
+                    torch.mean(torch.abs(sparse_sfm_points_sdf))
+                    * self.config.sparse_points_sdf_loss_mult
+                    * self.sparse_points_sdf_scale
                 )
 
             # total variational loss for multi-resolution periodic feature volume

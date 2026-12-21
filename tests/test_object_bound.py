@@ -9,6 +9,7 @@ from PIL import Image
 
 from sdfstudio.cameras.rays import RayBundle
 from sdfstudio.data.dataparsers.nerfstudio_dataparser import OBJECT_BOX_PADDING, NerfstudioDataParserConfig
+from sdfstudio.data.datasets.base_dataset import InputDataset
 from sdfstudio.data.scene_box import SceneBox
 from sdfstudio.model_components.scene_colliders import ObjectCollider
 from sdfstudio.models.neus import NeuSModel, NeuSModelConfig
@@ -71,6 +72,28 @@ def test_object_bound_centres_and_scales_the_object(tmp_path):
 
     ignored = NerfstudioDataParserConfig(data=tmp_path, object_radius=0, train_split_fraction=1.0)
     assert ignored.setup().get_dataparser_outputs(split="train").scene_box.collider_type == "box"
+
+
+def test_sparse_points_follow_the_cameras_into_the_field_frame(tmp_path):
+    _write_orbit(tmp_path, {"center": CENTER.tolist(), "half_extents": HALF_EXTENTS, "radius": RADIUS})
+    transforms = json.loads((tmp_path / "transforms.json").read_text())
+    for index, frame in enumerate(transforms["frames"]):  # one point per frame, RADIUS / 8 further out each time
+        frame["sfm_sparse_points_view"] = f"{index}.txt"
+        x, y, z = (CENTER + torch.tensor([RADIUS * (index + 1) / 8, 0.0, 0.0])).tolist()
+        (tmp_path / f"{index}.txt").write_text(f"{x} {y} {z}\n")
+    (tmp_path / "transforms.json").write_text(json.dumps(transforms), encoding="utf-8")
+    config = NerfstudioDataParserConfig(data=tmp_path, train_split_fraction=0.75)
+
+    outputs = config.setup().get_dataparser_outputs(split="train")
+    dataset = InputDataset(outputs)
+
+    for index, path in enumerate(outputs.image_filenames):
+        points = dataset[index]["sparse_sfm_points"].images[0]
+        assert points.shape == (1, 3)
+        # the bound maps CENTER to the origin and RADIUS to 0.8 field units
+        assert points.norm().item() == pytest.approx(0.8 * (int(path.stem) + 1) / 8, rel=1e-4)
+        axis = outputs.metadata["transform"][:, 0]
+        assert torch.allclose(points[0] / points.norm(), axis, atol=1e-4)
 
 
 @pytest.mark.parametrize(

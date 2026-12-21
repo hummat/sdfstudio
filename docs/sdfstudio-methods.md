@@ -175,6 +175,8 @@ every surface model, not only `neus-grid`.
 | `--pipeline.model.iid-loss-mult` | float (0.1) | Weight of each enabled prior. |
 | `--pipeline.model.mono-normal-loss-mult` | float (0) | Monocular normal prior; see [Normal Priors for Object Captures](#normal-priors-for-object-captures). |
 | `--pipeline.model.mono-normal-decay-end` | int (0) | Step at which the normal prior's weight has fallen linearly to 0; 0 keeps it constant. |
+| `--pipeline.model.sparse-points-sdf-loss-mult` | float (0) | Weight of the SDF's absolute value at the 3D points in each frame's `sfm_sparse_points_view`. |
+| `--pipeline.model.sparse-points-sdf-decay-end` | int (0) | Step at which that weight has fallen linearly to 0; 0 keeps it constant. |
 | `--pipeline.model.pbr-occlusion` | bool (False) | Traced occlusion under `pbr`; see [Traced Occlusion on NeuS](#traced-occlusion-on-neus). |
 | `--pipeline.model.rgb-clip-level` | float (unset) | Clipped-highlight RGB loss; see [RGB Loss](#rgb-loss). |
 | `--pipeline.datamanager.train-fg-sample-fraction` | float (0.75) | Share of each batch drawn from the object's mask. |
@@ -310,7 +312,9 @@ Before inventing new losses, consider using the priors that already exist in SDF
 
 - **Sparse SfM point constraints**  
   For scenes with reliable sparse points, use `sparse_points_sdf_loss_mult > 0` so the SDF is directly constrained at
-  those locations.
+  those locations. `sparse_points_sdf_decay_end` fades the constraint out, so photometry alone refines the surface late.
+  `nerfstudio-data` reads the points from the text file (`x y z` per line, in the frame of `transform_matrix`) that
+  each frame of `transforms.json` names under `sfm_sparse_points_view`; each step uses the points of one frame.
 
 Start with small multipliers; over-regularization can flatten real detail.
 
