@@ -266,6 +266,8 @@ better.
 - `reflective`: a Ref-NeRF-style split. A diffuse head on the geometry features gives the base colour; a specular MLP
   sees the view and reflection directions blended by a predicted roughness, n.v and the appearance embedding, but no
   geometry features, so spatial colour has to go through the base colour. Also renders `specular` and `roughness`.
+  `bakedsdf` and `bakedsdf-mlp` use it; their former colour head had a specular tint and fed the geometry features
+  to the specular branch, and has neither now.
 - `pbr` (the default on `neus-grid`): a metallic-roughness material (base colour, roughness, metallic) lit by one
   learned environment light with split-sum image-based lighting. Renders `diffuse`, `roughness`, `metallic` and
   `specular`; texture export writes the base colour, and roughness and metallic into the ORM map. Two options keep
@@ -659,14 +661,15 @@ One schedule for every surface model (on by default in ``neuralangelo``, ``baked
 ``neus-facto-angelo``, as before):
 
 - ``--pipeline.model.enable-progressive-hash-encoding True`` with ``level-init`` (default 4) and ``steps-per-level``
-  (default 5000; 10000 on ``neus-facto-angelo``). Training starts with the first ``level-init`` hash levels and
+  (default 5000; 10000 on ``neus-facto`` and ``neus-facto-angelo``). Training starts with the first ``level-init`` hash levels and
   switches level ``l`` on at step ``(l - 1) * steps-per-level``; switched-off levels feed zeros to the SDF network.
   The level mask is saved with the checkpoint, so a run that stops before its last level is evaluated and exported
   with the levels it trained. Needs ``sdf-field.encoding-type hash``.
 - ``--pipeline.model.enable-numerical-gradients-schedule True`` (needs ``sdf-field.use-numerical-gradients``): the
-  finite-difference step follows the finest active level's cell size.
+  finite-difference step follows the finest active level's cell size (``neuralangelo`` and ``neus2`` keep their
+  published step and clamps, which differ from the other models').
 - ``--pipeline.model.curvature-loss-multi W`` with ``enable-curvature-loss-schedule`` and
-  ``curvature-loss-warmup-steps`` (default 5000; 20000 on ``neus-facto-angelo``): a curvature penalty that warms up
+  ``curvature-loss-warmup-steps`` (default 5000; 20000 on ``neus-facto`` and ``neus-facto-angelo``): a curvature penalty that warms up
   linearly and then shrinks with the finest active cell size.
 
 Why: Neuralangelo's coarse-to-fine optimization (Li et al. 2023).

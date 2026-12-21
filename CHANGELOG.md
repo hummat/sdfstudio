@@ -22,13 +22,12 @@ exporter; a config that relied on a removed option fails with a message naming e
   `color-model mlp` with no flags is `radiance`; `color-model pbr` is `pbr`; the flag set `use-diffuse-color`,
   `use-reflections`, `use-n-dot-v`, `enable-pred-roughness` and `specular-exclude-geo-features` is `reflective`.
   Other flag combinations have no replacement.
-- `bakedsdf` and `bakedsdf-mlp` train with `appearance=reflective`, which predicts roughness and drops the specular
-  tint and the geometry features of their former colour split.
-- The coarse-to-fine hash levels, numerical-gradient step schedule and curvature loss are one schedule on every
-  surface model. `neuralangelo` now uses the step and curvature clamps of `neus-facto` and `bakedangelo` (its
-  finite-difference step was twice as large before), and `bakedangelo` saves its hash level mask with the
-  checkpoint. `neus-facto` defaults to 5000 steps per level and curvature warmup like the others;
-  `neus-facto-angelo` keeps 10000 and 20000.
+- `bakedsdf` and `bakedsdf-mlp` train with `appearance=reflective`: the specular branch no longer has the specular
+  tint or the geometry features, and it now predicts roughness. Their configs saved by 0.11 with the tint do not
+  migrate.
+- The coarse-to-fine hash levels, numerical-gradient step schedule and curvature loss share one implementation on
+  every surface model, with each existing method's defaults and step clamps unchanged. `bakedangelo` now saves its
+  hash level mask with the checkpoint; older checkpoints load with every level on, as before.
 - `--pipeline.model.mono-normal-decay-end` decays the normal prior from step 0.
 - `scripts/texture.py --method` is `cpu` or `gpu`.
 
