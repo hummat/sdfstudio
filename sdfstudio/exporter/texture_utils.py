@@ -20,9 +20,7 @@ Texture utils.
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
-from typing import Optional
 
 import mediapy as media
 import numpy as np
@@ -73,138 +71,6 @@ def get_texture_image(num_pixels_w, num_pixels_h, device):
     )  # (num_pixels_h, num_pixels_w, 2)
 
     return uv_coords, uv_indices
-
-
-def unwrap_mesh_per_uv_triangle(
-    vertices: TensorType,
-    faces: TensorType,
-    vertex_normals: TensorType,
-    px_per_uv_triangle: int,
-):
-    """Unwrap a mesh to a UV texture. This is done by making a grid of rectangles in the UV texture map
-    and then having two triangles per rectangle. Then the texture image is rasterized and uses barycentric
-    interpolation to get the origins and directions, per pixel, that are needed to render the NeRF with.
-
-    Args:
-        vertices: The vertices of the mesh.
-        faces: The faces of the mesh.
-        vertex_normals: The vertex normals of the mesh.
-        px_per_uv_triangle: The number of pixels per UV triangle.
-    """
-
-    # pylint: disable=too-many-statements
-
-    assert len(vertices) == len(vertex_normals), "Number of vertices and vertex normals must be equal"
-    device = vertices.device
-
-    # calculate the number of rectangles needed
-    triangle_padding = 3
-    num_squares = math.ceil(len(faces) / 2)
-    squares_per_side_w = math.ceil(math.sqrt(num_squares))
-    squares_per_side_h = math.ceil(num_squares / squares_per_side_w)
-    px_per_square_w = px_per_uv_triangle + triangle_padding
-    px_per_square_h = px_per_uv_triangle
-    num_pixels_w = squares_per_side_w * px_per_square_w
-    num_pixels_h = squares_per_side_h * px_per_square_h
-
-    # Construct what one square would look like
-    # The height is equal to px_per_uv_triangle pixels.
-    # The width is equal to px_per_uv_triangle + 3 pixels.
-    # v0---------------v1------------------------v2
-    # --Triangle 1---------------------------------
-    # -----------------3px gap---------------------
-    # --------------------------------Triangle 2---
-    # v2-----------------------v1----------------v0
-
-    lr_w = (px_per_uv_triangle + triangle_padding) / num_pixels_w
-    lr_h = (px_per_uv_triangle) / num_pixels_h
-    lr = torch.tensor([lr_w, lr_h], device=device)
-    px_w = 1.0 / num_pixels_w
-    px_h = 1.0 / num_pixels_h
-    px = torch.tensor([px_w, px_h], device=device)
-    edge_len_w = px_per_uv_triangle / num_pixels_w
-    edge_len_h = px_per_uv_triangle / num_pixels_h
-    scalar = (px_per_uv_triangle - 1) / px_per_uv_triangle
-    # uv coords (upper left and lower right)
-    uv_coords_upper_left = torch.tensor([[0, 0], [edge_len_w, 0], [0, edge_len_h]], device=device)
-    # scale for bilinear interpolation reasons
-    uv_coords_upper_left = uv_coords_upper_left * scalar + px / 2
-    lower_right = [lr_w, lr_h]
-    uv_coords_lower_right = torch.tensor(
-        [
-            lower_right,  # lower right
-            [3 * px_w, lr_h],  # lower left
-            [lr_w, 0],  # upper right
-        ],
-        device=device,
-    )
-    # scale for bilinear interpolation reasons
-    uv_coords_lower_right = (
-        (uv_coords_lower_right - torch.tensor(lower_right, device=device)) * scalar
-        + torch.tensor(lower_right, device=device)
-        - px / 2
-    )
-
-    # Tile this pattern across the entire texture
-    uv_coords_square = torch.stack([uv_coords_upper_left, uv_coords_lower_right], dim=0)  # (2, 3, 2)
-    uv_coords_square = uv_coords_square.reshape(1, 1, 6, 2)  # (6, 2)
-    square_offsets = (
-        torch.stack(
-            torch.meshgrid(
-                torch.arange(squares_per_side_w, device=device),
-                torch.arange(squares_per_side_h, device=device),
-                indexing="xy",
-            ),
-            dim=-1,
-        )
-        * lr
-    )
-    uv_coords_square = uv_coords_square + square_offsets.view(
-        squares_per_side_h, squares_per_side_w, 1, 2
-    )  # (num_squares_h, num_squares_w, 6, 2)
-    texture_coordinates = uv_coords_square.view(-1, 3, 2)[: len(faces)]  # (num_faces, 3, 2)
-
-    # Now find the triangle indices for every pixel and the barycentric coordinates
-    # which can be used to interpolate the XYZ and normal values to then query with NeRF
-    uv_coords, uv_indices = get_texture_image(num_pixels_w, num_pixels_h, device)
-
-    u_index = torch.div(uv_indices[..., 0], px_per_square_w, rounding_mode="floor")
-    v_index = torch.div(uv_indices[..., 1], px_per_square_h, rounding_mode="floor")
-    square_index = v_index * squares_per_side_w + u_index
-    u_offset = uv_indices[..., 0] % px_per_square_w
-    v_offset = uv_indices[..., 1] % px_per_square_h
-    lower_right = (u_offset + v_offset) >= (px_per_square_w - 2)
-    triangle_index = square_index * 2 + lower_right
-    triangle_index = torch.clamp(triangle_index, min=0, max=len(faces) - 1)
-
-    nearby_uv_coords = texture_coordinates[triangle_index]  # (num_pixels_h, num_pixels_w, 3, 2)
-    nearby_vertices = vertices[faces[triangle_index]]  # (num_pixels_h, num_pixels_w, 3, 3)
-    nearby_normals = vertex_normals[faces[triangle_index]]  # (num_pixels_h, num_pixels_w, 3, 3)
-
-    # compute barycentric coordinates
-    v0 = nearby_uv_coords[..., 0, :]  # (num_pixels, num_pixels, 2)
-    v1 = nearby_uv_coords[..., 1, :]  # (num_pixels, num_pixels, 2)
-    v2 = nearby_uv_coords[..., 2, :]  # (num_pixels, num_pixels, 2)
-    p = uv_coords  # (num_pixels, num_pixels, 2)
-    area = get_parallelogram_area(v2, v0, v1)  # 2x face area.
-    w0 = get_parallelogram_area(p, v1, v2) / area
-    w1 = get_parallelogram_area(p, v2, v0) / area
-    w2 = get_parallelogram_area(p, v0, v1) / area
-
-    origins = (
-        nearby_vertices[..., 0, :] * w0[..., None]
-        + nearby_vertices[..., 1, :] * w1[..., None]
-        + nearby_vertices[..., 2, :] * w2[..., None]
-    ).float()
-    directions = -(
-        nearby_normals[..., 0, :] * w0[..., None]
-        + nearby_normals[..., 1, :] * w1[..., None]
-        + nearby_normals[..., 2, :] * w2[..., None]
-    ).float()
-    # normalize the direction vector to make it a unit vector
-    directions = torch.nn.functional.normalize(directions, dim=-1)
-
-    return texture_coordinates, origins, directions
 
 
 def unwrap_mesh_with_xatlas(
@@ -332,8 +198,6 @@ def export_textured_mesh(
     mesh: Mesh,
     pipeline: Pipeline,
     output_dir: Path,
-    px_per_uv_triangle: Optional[int] = None,
-    unwrap_method: Literal["xatlas", "custom"] = "xatlas",
     raylen_method: Literal["edge", "none"] = "edge",
     num_pixels_per_side=1024,
     camera_index: int = 0,
@@ -347,8 +211,6 @@ def export_textured_mesh(
         mesh: The mesh to texture.
         pipeline: The pipeline to use for texturing.
         output_dir: The directory to write the textured mesh to.
-        px_per_uv_triangle: The number of pixels per side of UV triangle.
-        unwrap_method: The method to use for unwrapping the mesh.
         offset_method: The method to use for computing the ray length to render.
         num_pixels_per_side: The number of pixels per side of the texture image.
         camera_index: Camera index used for appearance embeddings, if the model uses them.
@@ -362,20 +224,11 @@ def export_textured_mesh(
     faces = mesh.faces.to(device)
     vertex_normals = mesh.normals.to(device)
 
-    if unwrap_method == "xatlas":
-        CONSOLE.print("Running xatlas UV unwrapping... this may take a while.")
-        texture_coordinates, origins, directions = unwrap_mesh_with_xatlas(
-            vertices, faces, vertex_normals, num_pixels_per_side=num_pixels_per_side
-        )
-        CONSOLE.print("[bold green]:white_check_mark: Unwrapped mesh with xatlas method")
-    elif unwrap_method == "custom":
-        CONSOLE.print("Unwrapping mesh with custom method...")
-        texture_coordinates, origins, directions = unwrap_mesh_per_uv_triangle(
-            vertices, faces, vertex_normals, px_per_uv_triangle
-        )
-        CONSOLE.print("[bold green]:white_check_mark: Unwrapped mesh with custom method")
-    else:
-        raise ValueError(f"Unwrap method {unwrap_method} not supported.")
+    CONSOLE.print("Running xatlas UV unwrapping... this may take a while.")
+    texture_coordinates, origins, directions = unwrap_mesh_with_xatlas(
+        vertices, faces, vertex_normals, num_pixels_per_side=num_pixels_per_side
+    )
+    CONSOLE.print("[bold green]:white_check_mark: Unwrapped mesh with xatlas method")
 
     if raylen_method == "edge":
         face_vertices = vertices[faces]
@@ -451,10 +304,6 @@ def export_textured_mesh(
         specular_image = outputs["specular"].cpu().numpy()
         media.write_image(str(output_dir / "specular.png"), specular_image)
 
-    if "tint" in outputs:
-        tint_image = outputs["tint"].cpu().numpy()
-        media.write_image(str(output_dir / "tint.png"), tint_image)
-
     if "roughness" in outputs:
         roughness_image = outputs["roughness"].cpu().numpy()
         # mediapy/PIL can't write (H, W, 1) arrays; use (H, W) for grayscale.
@@ -516,8 +365,8 @@ def export_textured_mesh(
         progress = get_progress("Writing texture coordinates to file", suffix="lines-per-sec")
         for i in progress.track(range(len(faces))):
             for uv in texture_coordinates[i]:
-                # OBJ expects V=0 at the bottom (OpenGL convention). Both legacy unwrap paths
-                # produce V=0 at the top (image convention), so we flip V here.
+                # OBJ expects V=0 at the bottom (OpenGL convention). The xatlas unwrap
+                # produces V=0 at the top (image convention), so we flip V here.
                 line = f"vt {uv[0]} {1.0 - uv[1]}\n"
                 file_obj.write(line)
 

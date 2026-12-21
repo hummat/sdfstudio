@@ -133,12 +133,8 @@ class ExportTSDFMesh(Exporter):
     """Minimum of the bounding box, used if use_bounding_box is True."""
     texture_method: Literal["tsdf", "nerf"] = "nerf"
     """Method to texture the mesh with. Either 'tsdf' or 'nerf'."""
-    px_per_uv_triangle: int = 4
-    """Number of pixels per UV triangle."""
-    unwrap_method: Literal["xatlas", "custom"] = "xatlas"
-    """The method to use for unwrapping the mesh."""
     num_pixels_per_side: int = 2048
-    """If using xatlas for unwrapping, the pixels per side of the texture image."""
+    """Pixels per side of the texture image."""
     target_num_faces: Optional[int] = 50000
     """Target number of faces for the mesh to texture."""
 
@@ -173,14 +169,7 @@ class ExportTSDFMesh(Exporter):
                 target_num_faces=self.target_num_faces,
             )
             CONSOLE.print("Texturing mesh with NeRF")
-            texture_utils.export_textured_mesh(
-                mesh,
-                pipeline,
-                self.output_dir,
-                px_per_uv_triangle=self.px_per_uv_triangle if self.unwrap_method == "custom" else None,
-                unwrap_method=self.unwrap_method,
-                num_pixels_per_side=self.num_pixels_per_side,
-            )
+            texture_utils.export_textured_mesh(mesh, pipeline, self.output_dir, num_pixels_per_side=self.num_pixels_per_side)
 
 
 @dataclass
@@ -213,12 +202,8 @@ class ExportPoissonMesh(Exporter):
     """Number of rays to evaluate per batch. Decrease if you run out of memory."""
     texture_method: Literal["point_cloud", "nerf"] = "nerf"
     """Method to texture the mesh with. Either 'point_cloud' or 'nerf'."""
-    px_per_uv_triangle: int = 4
-    """Number of pixels per UV triangle."""
-    unwrap_method: Literal["xatlas", "custom"] = "xatlas"
-    """The method to use for unwrapping the mesh."""
     num_pixels_per_side: int = 2048
-    """If using xatlas for unwrapping, the pixels per side of the texture image."""
+    """Pixels per side of the texture image."""
     target_num_faces: Optional[int] = 50000
     """Target number of faces for the mesh to texture."""
     std_ratio: float = 10.0
@@ -311,14 +296,7 @@ class ExportPoissonMesh(Exporter):
                 target_num_faces=self.target_num_faces,
             )
             CONSOLE.print("Texturing mesh with NeRF")
-            texture_utils.export_textured_mesh(
-                mesh,
-                pipeline,
-                self.output_dir,
-                px_per_uv_triangle=self.px_per_uv_triangle if self.unwrap_method == "custom" else None,
-                unwrap_method=self.unwrap_method,
-                num_pixels_per_side=self.num_pixels_per_side,
-            )
+            texture_utils.export_textured_mesh(mesh, pipeline, self.output_dir, num_pixels_per_side=self.num_pixels_per_side)
 
 
 @dataclass

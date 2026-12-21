@@ -23,8 +23,6 @@ Path B: Render-and-reproject using synthetic NeRF views
 
 from __future__ import annotations
 
-import importlib.util
-import math
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -35,12 +33,9 @@ import xatlas  # type: ignore
 from rich.console import Console
 from torch import Tensor
 
-from sdfstudio.cameras import camera_utils
-from sdfstudio.cameras.cameras import Cameras
 from sdfstudio.cameras.rays import RayBundle
 from sdfstudio.exporter.exporter_utils import Mesh
 from sdfstudio.pipelines.base_pipeline import Pipeline
-from sdfstudio.utils import poses as pose_utils
 from sdfstudio.utils.rich_utils import get_progress
 
 # Optional nvdiffrast import
@@ -52,20 +47,7 @@ except ImportError:
     NVDIFFRAST_AVAILABLE = False
     dr = None  # type: ignore
 
-# Check for open3d availability (Path B)
-OPEN3D_AVAILABLE = importlib.util.find_spec("open3d") is not None
-
 CONSOLE = Console(width=120)
-
-
-def _default_reproject_chunk_size(eval_num_rays_per_chunk: int) -> int:
-    """Heuristic chunk size for multiview reprojection.
-
-    Tied to `ModelConfig.eval_num_rays_per_chunk` so users can trade VRAM for speed
-    with a single knob.
-    """
-    # 64x provides good throughput while keeping peak memory bounded.
-    return int(max(50_000, min(1_000_000, 64 * eval_num_rays_per_chunk)))
 
 
 # =============================================================================
@@ -596,7 +578,7 @@ def query_nerf_textures(
     an orbit above the object never sees its vertical sides head-on, so the radiance along the surface normal
     is arbitrary there, often near black. Texels no camera faces, and all texels when NUM_CAMERAS is 0, keep
     the radiance along the normal.
-    Normals and material properties (diffuse, specular, roughness, tint, metallic) come from that single query
+    Normals and material properties (diffuse, specular, roughness, metallic) come from that single query
     along the normal.
     With NORMAL_FD_STEP the normal comes from a second query along the normal in which the SDF
     gradient is a central difference over that step (field units) instead of the analytic gradient, which
@@ -616,7 +598,7 @@ def query_nerf_textures(
 
     Returns:
         Dict with texture maps. Always contains "rgb". May also contain
-        "normal", "diffuse", "specular", "roughness", "tint", "metallic" if available.
+        "normal", "diffuse", "specular", "roughness", "metallic" if available.
         All tensors are (H, W, 3) or (H, W, 1) depending on channels.
     """
     device = pipeline.device
@@ -632,7 +614,7 @@ def query_nerf_textures(
     if N == 0:
         return {"rgb": torch.zeros(H, W, 3, device=device)}
 
-    material_keys = ("normal", "diffuse", "specular", "roughness", "tint", "metallic")
+    material_keys = ("normal", "diffuse", "specular", "roughness", "metallic")
 
     def render(directions: Tensor, keys: tuple[str, ...]) -> dict[str, Tensor]:
         # Rays start half a ray length outside the surface; a (1, N) "image" the model chunks internally.
@@ -880,7 +862,7 @@ def export_textured_mesh_v2(
         pipeline: Trained NeRF/SDF pipeline
         output_dir: Output directory
         texture_size: Texture resolution
-        num_cameras: Training cameras averaged per texel for RGB; unused for `color_model == "pbr"` fields,
+        num_cameras: Training cameras averaged per texel for RGB; unused for `appearance == "pbr"` fields,
             whose base colour is the field's "diffuse" output, so their rgb.png is the shaded colour along the normal.
         use_gpu_rasterization: Whether to use GPU rasterization
         pad_px: Number of pixels to dilate charts outward to avoid seam bleeding
@@ -923,8 +905,8 @@ def export_textured_mesh_v2(
     CONSOLE.print(f"Ray length: {ray_length:.4f}")
     # A PBR colour head separates base colour from lighting; the camera-direction RGB bake would only feed the
     # rgb.png debug map, so skip its extra renders.
-    if getattr(pipeline.model.field.config, "color_model", "mlp") == "pbr":
-        CONSOLE.print("PBR colour model: base colour from the field's diffuse output, metallic into ORM blue")
+    if getattr(pipeline.model.field.config, "appearance", "radiance") == "pbr":
+        CONSOLE.print("PBR appearance: base colour from the field's diffuse output, metallic into ORM blue")
         num_cameras = 0
     if normal_fd_step is not None:
         normal_fd_step *= torch.linalg.norm(vertices.max(dim=0).values - vertices.min(dim=0).values).item()
@@ -996,10 +978,6 @@ def export_textured_mesh_v2(
         specular_img = textures["specular"].cpu().numpy().clip(0.0, 1.0)
         media.write_image(str(output_dir / "specular.png"), specular_img)
         saved_textures.append(output_dir / "specular.png")
-    if "tint" in textures:
-        tint_img = textures["tint"].cpu().numpy().clip(0.0, 1.0)
-        media.write_image(str(output_dir / "tint.png"), tint_img)
-        saved_textures.append(output_dir / "tint.png")
 
     # Note: model "normal" output is not guaranteed to be tangent-space; export as object/world-style proxy.
     normal_tangent_img = None
@@ -1078,603 +1056,3 @@ def export_textured_mesh_v2(
     CONSOLE.print("  Textures:")
     for tex_path in saved_textures:
         CONSOLE.print(f"    - {tex_path}")
-
-
-# =============================================================================
-# Multiview render-and-project/reproject
-# =============================================================================
-
-
-def generate_camera_poses_on_sphere(
-    center: Tensor,
-    radius: float,
-    num_views: int = 30,
-    elevation_range: tuple[float, float] = (-30, 60),
-    image_size: tuple[int, int] = (1024, 1024),
-    fov_degrees: float = 60.0,
-) -> tuple[Tensor, Tensor]:
-    """Generate camera poses on a sphere looking at center.
-
-    Args:
-        center: Center point to look at (3,)
-        radius: Distance from center
-        num_views: Number of camera views
-        elevation_range: Min/max elevation angles in degrees
-        image_size: Render resolution (H, W) used to construct intrinsics
-        fov_degrees: Vertical field of view in degrees
-
-    Returns:
-        intrinsics: Camera intrinsics (num_views, 3, 3)
-        extrinsics: Camera-to-world poses (num_views, 4, 4)
-    """
-    device = center.device
-    center_f = center.to(dtype=torch.float32)
-
-    elev_min_deg, elev_max_deg = elevation_range
-    elev_min = math.radians(elev_min_deg)
-    elev_max = math.radians(elev_max_deg)
-
-    # Deterministic sampling: golden-angle spiral in azimuth + linear elevation sweep.
-    # Coordinates are in a z-up world.
-    i = torch.arange(num_views, device=device, dtype=torch.float32)
-    golden_angle = math.pi * (3.0 - math.sqrt(5.0))
-    azimuth = i * golden_angle
-    elevation = torch.linspace(elev_min, elev_max, num_views, device=device, dtype=torch.float32)
-
-    cos_e = torch.cos(elevation)
-    sin_e = torch.sin(elevation)
-    x = cos_e * torch.cos(azimuth)
-    y = cos_e * torch.sin(azimuth)
-    z = sin_e
-
-    positions = center_f[None, :] + radius * torch.stack([x, y, z], dim=-1)  # (N, 3)
-
-    # Camera-to-world poses (3x4)
-    up_default = torch.tensor([0.0, 0.0, 1.0], device=device)
-    up_fallback = torch.tensor([0.0, 1.0, 0.0], device=device)
-    c2ws = []
-    for pos in positions:
-        # camera_utils.viewmatrix expects "lookat" to be the camera's +Z axis (back direction);
-        # for cameras looking at the center, that's (pos - center).
-        lookat = pos - center_f
-        lookat_n = lookat / (lookat.norm() + 1e-8)
-        up = up_fallback if torch.abs(torch.dot(lookat_n, up_default)) > 0.99 else up_default
-        c2w = camera_utils.viewmatrix(lookat, up, pos)  # (3, 4)
-        c2ws.append(c2w)
-    c2ws_t = torch.stack(c2ws, dim=0)  # (N, 3, 4)
-    extrinsics = pose_utils.to4x4(c2ws_t)  # (N, 4, 4)
-
-    # Intrinsics (same for all views)
-    H, W = image_size
-    # Use vertical fov to derive focal length in pixels.
-    fy = 0.5 * H / math.tan(math.radians(fov_degrees) / 2.0)
-    fx = fy
-    cx = W / 2.0
-    cy = H / 2.0
-
-    intrinsics = torch.zeros((num_views, 3, 3), device=device, dtype=torch.float32)
-    intrinsics[:, 0, 0] = fx
-    intrinsics[:, 1, 1] = fy
-    intrinsics[:, 0, 2] = cx
-    intrinsics[:, 1, 2] = cy
-    intrinsics[:, 2, 2] = 1.0
-
-    return intrinsics, extrinsics
-
-
-def render_views_from_nerf(
-    pipeline: Pipeline,
-    intrinsics: Tensor,
-    extrinsics: Tensor,
-    image_size: tuple[int, int] = (1024, 1024),
-    appearance_idx: Optional[int] = None,
-) -> tuple[list[Tensor], list[Tensor]]:
-    """Render synthetic views from NeRF at given camera poses.
-
-    Args:
-        pipeline: Trained NeRF pipeline
-        intrinsics: Camera intrinsics (N, 3, 3)
-        extrinsics: Camera-to-world poses (N, 4, 4)
-        image_size: Output image resolution (H, W)
-        appearance_idx: Override camera indices for appearance embeddings (keeps geometry cameras unchanged).
-
-    Returns:
-        rgbs: List of rendered RGB images (N,) each (H, W, 3)
-        depths: List of rendered depth images (N,) each (H, W, 1)
-    """
-    device = pipeline.device
-    H, W = image_size
-
-    if intrinsics.ndim != 3 or intrinsics.shape[-2:] != (3, 3):
-        raise ValueError(f"Expected intrinsics of shape (N, 3, 3), got {tuple(intrinsics.shape)}")
-    if extrinsics.ndim != 3 or extrinsics.shape[-2:] != (4, 4):
-        raise ValueError(f"Expected extrinsics of shape (N, 4, 4), got {tuple(extrinsics.shape)}")
-    if intrinsics.shape[0] != extrinsics.shape[0]:
-        raise ValueError("intrinsics and extrinsics must have the same number of views")
-
-    N = intrinsics.shape[0]
-    fx = intrinsics[:, 0, 0]
-    fy = intrinsics[:, 1, 1]
-    cx = intrinsics[:, 0, 2]
-    cy = intrinsics[:, 1, 2]
-
-    cameras = Cameras(
-        fx=fx,
-        fy=fy,
-        cx=cx,
-        cy=cy,
-        width=W,
-        height=H,
-        camera_to_worlds=extrinsics[:, :3, :4],
-    ).to(device)
-
-    rgbs: list[Tensor] = []
-    depths: list[Tensor] = []
-    progress = get_progress("Rendering synthetic views")
-    with progress:
-        for cam_idx in progress.track(range(N)):
-            camera_ray_bundle = cameras.generate_rays(camera_indices=cam_idx).to(device)
-            if appearance_idx is not None:
-                camera_ray_bundle.camera_indices = torch.full_like(
-                    camera_ray_bundle.camera_indices, int(appearance_idx), dtype=torch.long
-                )
-            with torch.no_grad():
-                # Avoid nested rich progress bars:
-                # rich only allows one active "Live" display at a time, so the inner
-                # model ray-chunk progress must be disabled when we already show an
-                # outer view-render progress bar.
-                outputs = pipeline.model.get_outputs_for_camera_ray_bundle(camera_ray_bundle, progress=False)
-            if "rgb" not in outputs:
-                raise KeyError(f"Model outputs did not contain 'rgb' (available: {list(outputs.keys())})")
-            rgbs.append(outputs["rgb"])
-            if "depth" in outputs:
-                depths.append(outputs["depth"])
-            elif "expected_depth" in outputs:
-                depths.append(outputs["expected_depth"])
-            else:
-                raise KeyError(
-                    f"Model outputs did not contain 'depth' (available: {list(outputs.keys())}); "
-                    "Multiview reprojection needs depth for visibility"
-                )
-
-    return rgbs, depths
-
-
-def project_views_to_texture_open3d(
-    mesh: Mesh,
-    images: list[Tensor],
-    intrinsics: Tensor,
-    extrinsics: Tensor,
-    texture_size: int = 2048,
-) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
-    """Project rendered views onto mesh texture using Open3D.
-
-    Args:
-        mesh: Input mesh
-        images: Rendered RGB images
-        intrinsics: Camera intrinsics (N, 3, 3)
-        extrinsics: Camera-to-world poses (N, 4, 4)
-        texture_size: Output texture resolution
-
-    Returns:
-        texture: Projected texture (H, W, 3)
-        texture_uvs: Per-face UV coordinates (F, 3, 2) in [0, 1]
-        vertices: Vertex positions for the UV-mapped mesh (V, 3)
-        faces: Triangle indices for the UV-mapped mesh (F, 3)
-        vertex_normals: Vertex normals for the UV-mapped mesh (V, 3)
-    """
-    if not OPEN3D_AVAILABLE:
-        raise RuntimeError("Open3D not available for multiview projection")
-
-    import open3d as o3d  # type: ignore
-    import open3d.core as o3c  # type: ignore
-
-    if intrinsics.shape[0] != extrinsics.shape[0] or len(images) != intrinsics.shape[0]:
-        raise ValueError("images, intrinsics, and extrinsics must have the same number of views")
-
-    # Convert mesh to Open3D
-    verts_np = mesh.vertices.detach().cpu().numpy().astype(np.float32)
-    faces_np = mesh.faces.detach().cpu().numpy().astype(np.int32)
-
-    mesh_legacy = o3d.geometry.TriangleMesh()  # type: ignore[attr-defined]
-    mesh_legacy.vertices = o3d.utility.Vector3dVector(verts_np)  # type: ignore[attr-defined]
-    mesh_legacy.triangles = o3d.utility.Vector3iVector(faces_np)  # type: ignore[attr-defined]
-    # Keep normals sane if Open3D decides to duplicate / reorder vertices during UV atlas generation.
-    mesh_legacy.compute_vertex_normals()  # type: ignore[attr-defined]
-
-    if not hasattr(o3d.t.geometry.TriangleMesh, "from_legacy"):
-        raise RuntimeError("Open3D Tensor TriangleMesh.from_legacy() not available")
-    mesh_t = o3d.t.geometry.TriangleMesh.from_legacy(mesh_legacy)  # type: ignore[attr-defined]
-
-    # Compute UV atlas.
-    #
-    # Important: compute_uvatlas() mutates the mesh and returns stats (tuple).
-    # Assigning its return would replace the mesh with a tuple and make subsequent
-    # projection calls fail in misleading ways.
-    if not hasattr(mesh_t, "compute_uvatlas"):
-        raise RuntimeError("Open3D TriangleMesh.compute_uvatlas() not available")
-    try:
-        # NOTE: compute_uvatlas() mutates the mesh and returns statistics
-        # (max_stretch, num_charts, num_partitions), not a mesh.
-        mesh_t.compute_uvatlas(size=texture_size)  # type: ignore[call-arg]
-    except TypeError:
-        mesh_t.compute_uvatlas(texture_size)  # type: ignore[misc]
-
-    # Convert rendered images to Open3D tensor images (uint8 RGB)
-    o3d_images = []
-    for img in images:
-        img_np = (img.detach().cpu().numpy().clip(0.0, 1.0) * 255.0).astype(np.uint8)
-        o3d_images.append(o3d.t.geometry.Image(o3c.Tensor(img_np)))  # type: ignore[attr-defined]
-
-    # Open3D expects extrinsics as world-to-camera and uses an OpenCV-style camera
-    # convention (x right, y down, z forward).
-    #
-    # SDFStudio's Cameras uses x right, y up, z backward (forward is -z). The axis
-    # flip (diag([1, -1, -1])) converts conventions so Open3D projects colors to the
-    # correct surface locations.
-    w2c_sdf = torch.linalg.inv(extrinsics).detach().cpu().numpy().astype(np.float32)
-    axis_flip = np.eye(4, dtype=np.float32)
-    axis_flip[1, 1] = -1.0
-    axis_flip[2, 2] = -1.0
-    w2c = axis_flip[None, :, :] @ w2c_sdf
-    K = intrinsics.detach().cpu().numpy().astype(np.float32)
-    intrinsic_matrices = [o3c.Tensor(K[i]) for i in range(K.shape[0])]
-    extrinsic_matrices = [o3c.Tensor(w2c[i]) for i in range(w2c.shape[0])]
-
-    tex_out = None
-    try:
-        # Open3D expects lists of per-view matrices (not stacked tensors) and the
-        # kwarg name is `tex_size` (not `texture_size`).
-        tex_out = mesh_t.project_images_to_albedo(
-            o3d_images,
-            intrinsic_matrices,
-            extrinsic_matrices,
-            tex_size=texture_size,
-            update_material=False,
-        )
-    except AttributeError as e:
-        version = getattr(o3d, "__version__", "unknown")
-        raise RuntimeError(
-            f"Open3D {version} does not expose TriangleMesh.project_images_to_albedo() on this build "
-            f"(mesh type: {type(mesh_t)})."
-        ) from e
-    except TypeError as e:
-        version = getattr(o3d, "__version__", "unknown")
-        raise RuntimeError(f"Open3D {version}: project_images_to_albedo() call failed (type mismatch/signature)") from e
-
-    # Extract texture tensor
-    if isinstance(tex_out, o3d.t.geometry.Image):  # type: ignore[attr-defined]
-        tex_tensor = tex_out.as_tensor()
-    elif isinstance(tex_out, o3c.Tensor):
-        tex_tensor = tex_out
-    else:
-        # Some versions may return a dict or a mesh; try to extract a known field.
-        tex_tensor = getattr(tex_out, "as_tensor", None)
-        if callable(tex_tensor):
-            tex_tensor = tex_out.as_tensor()
-        elif isinstance(tex_out, dict):
-            for k in ("albedo", "texture", "image"):
-                if k in tex_out:
-                    v = tex_out[k]
-                    tex_tensor = v.as_tensor() if hasattr(v, "as_tensor") else v
-                    break
-        if tex_tensor is None:
-            raise RuntimeError(f"Unexpected project_images_to_albedo() return type: {type(tex_out)}")
-
-    tex_np = tex_tensor.numpy()
-    if tex_np.dtype != np.float32:
-        tex_np = tex_np.astype(np.float32)
-    if tex_np.max() > 1.0:
-        tex_np = tex_np / 255.0
-
-    # IMPORTANT: compute_uvatlas() may reorder triangles and/or vertices.
-    # We export the UV-mapped geometry from Open3D and use its triangle_uvs as the
-    # single source of truth. Mixing faces from one mesh with UVs from another is a
-    # common failure mode that looks like "texture islands on the wrong parts".
-    legacy_with_uv = mesh_t.to_legacy()  # type: ignore[attr-defined]
-    verts_out_np = np.asarray(legacy_with_uv.vertices, dtype=np.float32)  # type: ignore[attr-defined]
-    faces_out_np = np.asarray(legacy_with_uv.triangles, dtype=np.int64)  # type: ignore[attr-defined]
-
-    # Extract per-face UVs from the UV-mapped mesh (authoritative).
-    texture_uvs_np = np.asarray(legacy_with_uv.triangle_uvs, dtype=np.float32)  # type: ignore[attr-defined]
-    if texture_uvs_np.size == 0:
-        raise RuntimeError("Open3D UV atlas did not populate triangle_uvs")
-
-    # Normalize/reshape to (F, 3, 2)
-    if texture_uvs_np.ndim == 2 and texture_uvs_np.shape[1] == 2:
-        if texture_uvs_np.shape[0] == faces_out_np.shape[0] * 3:
-            texture_uvs_np = texture_uvs_np.reshape(faces_out_np.shape[0], 3, 2)
-        else:
-            raise RuntimeError(f"Unexpected UV shape: {texture_uvs_np.shape}")
-    elif texture_uvs_np.ndim == 3 and texture_uvs_np.shape[1:] == (3, 2):
-        pass
-    else:
-        raise RuntimeError(f"Unexpected UV shape: {texture_uvs_np.shape}")
-
-    normals_out_np = None
-    try:
-        normals_out_np = np.asarray(legacy_with_uv.vertex_normals, dtype=np.float32)  # type: ignore[attr-defined]
-        if normals_out_np.shape != verts_out_np.shape:
-            normals_out_np = None
-    except Exception:  # noqa: BLE001
-        normals_out_np = None
-    if normals_out_np is None:
-        # Fallback: if vertex normals are missing, compute in Open3D and re-read.
-        legacy_with_uv.compute_vertex_normals()  # type: ignore[attr-defined]
-        normals_out_np = np.asarray(legacy_with_uv.vertex_normals, dtype=np.float32)  # type: ignore[attr-defined]
-
-    texture = torch.from_numpy(tex_np)
-    texture_uvs = torch.from_numpy(texture_uvs_np.astype(np.float32))
-    vertices_out = torch.from_numpy(verts_out_np)
-    faces_out = torch.from_numpy(faces_out_np)
-    vertex_normals_out = torch.from_numpy(normals_out_np)
-
-    return texture, texture_uvs, vertices_out, faces_out, vertex_normals_out
-
-
-def project_views_to_texture_reproject(
-    origins: Tensor,
-    normals: Tensor,
-    valid_mask: Tensor,
-    rgbs: list[Tensor],
-    depths: list[Tensor],
-    intrinsics: Tensor,
-    extrinsics: Tensor,
-    *,
-    depth_tolerance: float,
-    chunk_size: int,
-) -> Tensor:
-    """Project rendered view images back onto the UV texture by reprojection.
-
-    Uses per-texel 3D positions (origins) and normals (from UV rasterization) and
-    blends colors from multiple synthetic views. Occlusions are handled by comparing
-    the projected texel depth against the rendered depth map.
-    """
-    device = origins.device
-    H_tex, W_tex = origins.shape[:2]
-
-    if valid_mask.dtype != torch.bool:
-        valid_mask = valid_mask.bool()
-
-    texel_coords = valid_mask.nonzero(as_tuple=False)  # (M, 2)
-    if texel_coords.numel() == 0:
-        return torch.zeros((H_tex, W_tex, 3), device=device)
-
-    P_all = origins[valid_mask].reshape(-1, 3)  # (M, 3)
-    N_all = normals[valid_mask].reshape(-1, 3)  # (M, 3)
-
-    M = P_all.shape[0]
-    accum = torch.zeros((M, 3), device=device, dtype=torch.float32)
-    wsum = torch.zeros((M, 1), device=device, dtype=torch.float32)
-
-    num_views = len(rgbs)
-    if num_views != len(depths) or num_views != intrinsics.shape[0] or num_views != extrinsics.shape[0]:
-        raise ValueError("rgbs/depths/intrinsics/extrinsics must have the same number of views")
-
-    for view_idx in range(num_views):
-        K = intrinsics[view_idx].to(device=device, dtype=torch.float32)
-        c2w = extrinsics[view_idx, :3, :4].to(device=device, dtype=torch.float32)
-        R = c2w[:, :3]  # (3, 3)
-        t = c2w[:, 3]  # (3,)
-
-        rgb_img = rgbs[view_idx].to(device=device, dtype=torch.float32)
-        depth_img = depths[view_idx].to(device=device, dtype=torch.float32)
-
-        if rgb_img.ndim != 3 or rgb_img.shape[-1] != 3:
-            raise ValueError(f"Expected rgb image (H, W, 3), got {tuple(rgb_img.shape)}")
-        if depth_img.ndim == 3 and depth_img.shape[-1] == 1:
-            pass
-        elif depth_img.ndim == 2:
-            depth_img = depth_img.unsqueeze(-1)
-        else:
-            raise ValueError(f"Expected depth image (H, W, 1) or (H, W), got {tuple(depth_img.shape)}")
-
-        H_img, W_img = rgb_img.shape[:2]
-        fx = K[0, 0]
-        fy = K[1, 1]
-        cx = K[0, 2]
-        cy = K[1, 2]
-
-        # Prepare for grid_sample
-        rgb_nchw = rgb_img.permute(2, 0, 1).unsqueeze(0)  # (1, 3, H, W)
-        depth_nchw = depth_img.permute(2, 0, 1).unsqueeze(0)  # (1, 1, H, W)
-
-        for start in range(0, M, chunk_size):
-            end = min(start + chunk_size, M)
-            P = P_all[start:end]  # (C, 3)
-            N = N_all[start:end]  # (C, 3)
-
-            Pc = (P - t) @ R  # (C, 3) world -> camera
-            z = -Pc[:, 2]  # camera looks along -Z
-
-            in_front = z > 1e-6
-            denom = z.clamp_min(1e-6)
-            x_norm = Pc[:, 0] / denom
-            y_norm = Pc[:, 1] / denom
-
-            u = fx * x_norm + cx
-            v = cy - fy * y_norm
-
-            in_bounds = (u >= 0.0) & (u <= (W_img - 1)) & (v >= 0.0) & (v <= (H_img - 1))
-
-            # Facing term: prefer views where the surface normal points towards the camera.
-            view_dir = t[None, :] - P
-            view_dir = view_dir / (view_dir.norm(dim=-1, keepdim=True) + 1e-8)
-            cos = (N * view_dir).sum(dim=-1).clamp(min=0.0)  # (C,)
-            facing = cos > 0.0
-
-            # Sample rendered rgb/depth
-            u_norm_gs = (u / (W_img - 1)) * 2.0 - 1.0
-            v_norm_gs = (v / (H_img - 1)) * 2.0 - 1.0
-            grid = torch.stack([u_norm_gs, v_norm_gs], dim=-1).view(1, -1, 1, 2)  # (1, C, 1, 2)
-
-            rgb_s = torch.nn.functional.grid_sample(rgb_nchw, grid, align_corners=True, mode="bilinear")
-            rgb_s = rgb_s[0, :, :, 0].permute(1, 0)  # (C, 3)
-
-            depth_s = torch.nn.functional.grid_sample(depth_nchw, grid, align_corners=True, mode="bilinear")
-            depth_s = depth_s[0, 0, :, 0]  # (C,)
-
-            depth_ok = torch.abs(depth_s - z) <= depth_tolerance
-
-            m = in_front & in_bounds & facing & depth_ok
-            w = (cos * cos).unsqueeze(-1) * m.float().unsqueeze(-1)  # (C, 1)
-
-            accum[start:end] = accum[start:end] + w * rgb_s
-            wsum[start:end] = wsum[start:end] + w
-
-    rgb_out = torch.zeros((H_tex, W_tex, 3), device=device, dtype=torch.float32)
-    rgb_valid = accum / wsum.clamp_min(1e-6)
-    rgb_out[valid_mask] = rgb_valid
-    return rgb_out
-
-
-def export_textured_mesh_multiview(
-    mesh: Mesh,
-    pipeline: Pipeline,
-    output_dir: Path,
-    texture_size: int = 2048,
-    num_views: int = 30,
-    render_pixels_per_side: int = 768,
-    fov_degrees: float = 60.0,
-    elevation_range: tuple[float, float] = (-30.0, 60.0),
-    radius_mult: float = 2.0,
-    pad_px: int = 32,
-    appearance_idx: Optional[int] = None,
-) -> None:
-    """Export textured mesh using multiview render-and-project/reproject.
-
-    This approach:
-    1. Generates camera poses around the object
-    2. Renders synthetic views from the NeRF
-    3. Projects/blends views onto UV-mapped mesh texture
-
-    Args:
-        mesh: Input mesh
-        pipeline: Trained NeRF/SDF pipeline
-        output_dir: Output directory
-        texture_size: Texture resolution
-        num_views: Number of synthetic views to render
-        render_pixels_per_side: Render resolution (square) for NeRF views
-        fov_degrees: Vertical field of view for synthetic cameras
-        elevation_range: Min/max elevation angles in degrees
-        radius_mult: Multiplier for the mesh bounding sphere radius
-        pad_px: Number of pixels to dilate charts outward to avoid seam bleeding (fallback path)
-        appearance_idx: Override camera indices for appearance embeddings, if the model uses them.
-    """
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    # Remove legacy duplicate artifacts if present (from older exporters / trimesh OBJ export).
-    for legacy_name in ("material_0.png", "material_0.mtl"):
-        legacy_path = output_dir / legacy_name
-        if legacy_path.exists():
-            legacy_path.unlink()
-
-    device = pipeline.device
-    vertices = mesh.vertices.to(device)
-    faces = mesh.faces.to(device)
-    vertex_normals = mesh.normals.to(device)
-
-    # Step 1: bounding sphere for camera placement
-    center = vertices.mean(dim=0)
-    radius = (vertices - center).norm(dim=-1).max().item() * radius_mult
-    CONSOLE.print(f"[bold]Cameras: {num_views} views, radius={radius:.4f}, fov={fov_degrees:.1f}°")
-
-    # Step 2: camera poses
-    intrinsics, extrinsics = generate_camera_poses_on_sphere(
-        center=center,
-        radius=radius,
-        num_views=num_views,
-        elevation_range=elevation_range,
-        image_size=(render_pixels_per_side, render_pixels_per_side),
-        fov_degrees=fov_degrees,
-    )
-
-    # Step 3: render synthetic views
-    rgbs, depths = render_views_from_nerf(
-        pipeline,
-        intrinsics,
-        extrinsics,
-        image_size=(render_pixels_per_side, render_pixels_per_side),
-        appearance_idx=appearance_idx,
-    )
-
-    # Step 4: project to UV texture via Open3D if available, otherwise fall back to reprojection.
-    #
-    # We keep an explicit flip flag because Open3D UVs and xatlas UVs differ in V
-    # convention relative to how typical OBJ viewers sample textures.
-    texture = None
-    texture_uvs = None
-    faces_for_export = None
-    flip_v_for_export = True
-
-    if OPEN3D_AVAILABLE:
-        try:
-            texture, texture_uvs, vertices_for_export, faces_for_export, normals_for_export = (
-                project_views_to_texture_open3d(mesh, rgbs, intrinsics, extrinsics, texture_size=texture_size)
-            )
-            # Open3D UVs are already in the same convention as typical OBJ importers.
-            flip_v_for_export = False
-        except RuntimeError as e:
-            if "project_images_to_albedo" not in str(e):
-                raise
-            CONSOLE.print("[yellow]Open3D projection API not available; falling back to xatlas + reprojection")
-
-    if texture is None or texture_uvs is None or faces_for_export is None:
-        if not OPEN3D_AVAILABLE:
-            CONSOLE.print("[yellow]Open3D not available; using xatlas + reprojection instead")
-
-        # UV unwrap & per-texel surface points for reprojection
-        (
-            texture_uvs,
-            faces_uv_order,
-            origins,
-            surf_normals,
-            _tangents,
-            _tangent_sign,
-            valid_mask,
-        ) = unwrap_mesh_with_xatlas_v2(vertices, faces, vertex_normals, texture_size=texture_size, use_gpu=True)
-        # Helpful debug signal: many unwraps have low coverage because the atlas is
-        # sparse by design. This is not the same thing as rasterization "gaps".
-        coverage = float(valid_mask.float().mean().item() * 100.0)
-        CONSOLE.print(f"UV atlas coverage: {coverage:.1f}%")
-        texture = project_views_to_texture_reproject(
-            origins,
-            surf_normals,
-            valid_mask,
-            rgbs,
-            depths,
-            intrinsics,
-            extrinsics,
-            depth_tolerance=0.01 * radius,
-            chunk_size=_default_reproject_chunk_size(pipeline.model.config.eval_num_rays_per_chunk),
-        )
-        texture = pad_textures_nearest({"rgb": texture}, valid_mask, pad_px=pad_px)["rgb"]
-        faces_for_export = faces_uv_order
-        vertices_for_export = vertices
-        normals_for_export = vertex_normals
-        flip_v_for_export = True
-
-    # Step 5: write results (texture + mesh)
-    import mediapy as media  # type: ignore
-
-    texture_np = texture.detach().cpu().numpy().clip(0.0, 1.0)
-    media.write_image(str(output_dir / "basecolor.png"), texture_np)
-    media.write_image(str(output_dir / "texture.png"), texture_np)
-
-    write_textured_mesh_fast(
-        vertices_for_export,
-        faces_for_export,
-        normals_for_export,
-        texture_uvs.to(device),
-        texture_np,
-        None,
-        None,
-        output_dir,
-        mesh_name="mesh",
-        flip_v=flip_v_for_export,
-    )
-
-    CONSOLE.print("[bold green]Multiview texture export complete!")
-    CONSOLE.print(f"  Mesh: {output_dir / 'mesh.obj'} (+ mesh.mtl)")
-    CONSOLE.print(f"  Binary: {output_dir / 'mesh.glb'}")
-    CONSOLE.print(f"  Texture: {output_dir / 'texture.png'}")
