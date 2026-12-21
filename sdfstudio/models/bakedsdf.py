@@ -279,7 +279,7 @@ class BakedSDFFactoModel(VolSDFModel):
     def get_loss_dict(self, outputs, batch, metrics_dict=None):
         loss_dict = {}
         image = batch["image"].to(self.device)
-        loss_dict["rgb_loss"] = self.rgb_loss(image, outputs["rgb"])
+        loss_dict["rgb_loss"] = self.get_rgb_loss(image, outputs["rgb"])
 
         if self.training:
             # eikonal loss

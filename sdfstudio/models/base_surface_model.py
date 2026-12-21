@@ -22,7 +22,7 @@ import warnings
 from abc import abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 
 import torch
 from torch import Tensor as TensorType
@@ -48,6 +48,7 @@ from sdfstudio.model_components.losses import (
     RelativeL1Loss,
     ScaleAndShiftInvariantLoss,
     SensorDepthLoss,
+    censor_clipped,
     compute_scale_and_shift,
     dark_pixel_weight,
     gain_aligned_l1_loss,
@@ -134,6 +135,11 @@ class SurfaceModelConfig(ModelConfig):
     (RawNeRF), giving dark pixels more weight; use it for dark or black surfaces that otherwise get holes."""
     rgb_relative_eps: float = 0.05
     """Offset added to the prediction in the RelativeL1 denominator; caps the weight of a black pixel at 1/eps."""
+    rgb_clip_level: Optional[float] = None
+    """Ground-truth channels at or above this level (sRGB in [0, 1]; 1.0 is 8-bit 255) count as clipped highlights,
+    known only to be at least this bright: the rgb loss there penalises only predictions below the level. Off when
+    unset. The rendered colour is clamped to 1, so a level of 1.0 changes nothing; set it where the camera's
+    highlights start to saturate, e.g. 250/255."""
     iid_albedo_loss_mult: float = 0.0
     """L1 between the rendered base colour and the scale-aligned IID albedo prior (needs iid_path in the data
     and a field that outputs "diffuse"). Keeps highlights, shadows and colour casts out of the base colour."""
@@ -524,6 +530,12 @@ class SurfaceModel(Model):
 
         return outputs
 
+    def get_rgb_loss(self, image: TensorType, rgb: TensorType) -> TensorType:
+        """The configured rgb loss of the rendered RGB against IMAGE, clipped highlights censored (rgb_clip_level)."""
+        if self.config.rgb_clip_level is not None:
+            image = censor_clipped(image, rgb, self.config.rgb_clip_level)
+        return self.rgb_loss(image, rgb)
+
     def get_mask_and_prior_losses(self, outputs, batch, image: TensorType) -> dict:
         """Foreground-mask, monocular normal and monocular depth losses, each gated by its multiplier and batch key.
         Models that build their own loss dict (bakedsdf) call this to share them."""
@@ -573,7 +585,7 @@ class SurfaceModel(Model):
     def get_loss_dict(self, outputs, batch, metrics_dict=None) -> dict:
         loss_dict = {}
         image = batch["image"].to(self.device)
-        loss_dict["rgb_loss"] = self.rgb_loss(image, outputs["rgb"])
+        loss_dict["rgb_loss"] = self.get_rgb_loss(image, outputs["rgb"])
         if self.training:
             # eikonal loss
             grad_theta = outputs["eik_grad"]
