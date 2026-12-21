@@ -644,6 +644,26 @@ MLPs; this lets them run slower while the grid keeps its rate.
 Measured at 10k steps, grid at 1e-2, F@0.1 / F@0.05: MLPs at 1e-3, tarian -0.006 / -0.009, warrior-horseback
 -0.011 / -0.023; MLPs at 3e-3, tarian -0.007 / -0.008, warrior-horseback -0.002 / -0.004.
 
+## Multi-View Patch Warping on Mixed Batches
+
+``--pipeline.model.patch-warp-loss-mult W`` (default 0) on any surface model with the default datamanager, with
+``--pipeline.model.patch-warp-num-sources`` (6), ``--pipeline.model.patch-warp-start-step`` (2000),
+``--pipeline.model.patch-warp-max-rays`` (0, all), ``patch-size`` and ``topk``. The Geo-NeuS NCC loss (see
+[Multi-view Photometric Consistency](#multi-view-photometric-consistency)) for batches that mix rays from many
+images: each ray's patch is warped from its own image into its nearest source views through the plane tangent to
+the surface it hits, and the ``topk`` best NCC scores per patch enter the loss.
+
+Why: photometric consistency across views should pull the surface onto the image detail that colour alone fits
+with a shifted surface. A check against the GT says it cannot here: on the GT's own tangent plane shifted along its
+normal, the NCC minimum sits at the true surface for only 5% (recess), 8% (concave), 12% (relief) and 23% (open
+textured) of samples. In concavities it falls outward, and on warrior-horseback's open surface it is flat within
+0.025 mm, where one pixel is 0.091 mm. A 5x5 patch does not move the minimum.
+
+Measured at 10k steps, against the same recipe with every option off, F@0.1 / F@0.05: weight 0.03, tarian -0.021 /
+-0.023, warrior-horseback -0.009 / -0.013 (normal consistency +0.009, accuracy p90 0.283 to 0.239 mm, a gain on
+surface no camera sees); weight 0.1, tarian -0.040 / -0.055, warrior-horseback -0.041 / -0.106. Untested: a later
+start (``--pipeline.model.patch-warp-start-step 8000``).
+
 # Metrics
 
 During training and evaluation, SDFStudio logs several scalar **metrics** alongside the losses. They are populated via
