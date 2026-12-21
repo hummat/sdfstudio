@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 import torch
-import yaml
 from rich.console import Console
 from typing_extensions import Literal
 
@@ -113,11 +112,9 @@ def eval_setup(
     Returns:
         Loaded config, pipeline module, and corresponding checkpoint.
     """
-    from sdfstudio.configs.base_config import Config
+    from sdfstudio.configs.migration import load_config
 
-    # load save config
-    config = yaml.load(config_path.read_text(), Loader=yaml.Loader)
-    assert isinstance(config, Config)
+    config = load_config(config_path)
 
     config_dir = config_path.parent.resolve()
 

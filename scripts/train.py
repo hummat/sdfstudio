@@ -48,6 +48,7 @@ from rich.console import Console
 
 from sdfstudio.configs import base_config as cfg
 from sdfstudio.configs.config_utils import convert_markup_to_ansi
+from sdfstudio.configs.migration import load_config
 from sdfstudio.configs.method_configs import AnnotatedBaseConfigUnion
 from sdfstudio.engine.trainer import Trainer
 from sdfstudio.utils import comms, profiler
@@ -229,7 +230,7 @@ def main(config: cfg.Config) -> None:
 
     if config.trainer.load_config:
         CONSOLE.log(f"Loading pre-set config from: {config.trainer.load_config}")
-        config = yaml.load(config.trainer.load_config.read_text(), Loader=yaml.Loader)
+        config = load_config(config.trainer.load_config)
 
     # print and save config
     config.print_to_terminal()
