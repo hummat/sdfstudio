@@ -458,6 +458,8 @@ The monocular normal consistency loss is proposed in MonoSDF and uses normals pr
 
 `--pipeline.model.mono-normal-dark-gamma` (try 1 to 2) scales the prior's weight by (1 - Y)^gamma, with Y the luminance of the pixel, so the prior leads on dark surfaces and photometry on bright ones.
 
+`--pipeline.model.mono-normal-decay-start S --pipeline.model.mono-normal-decay-end E` keeps the normal loss at its full weight up to step S, then lowers it linearly to 0 at step E and holds it there (E = 0, the default, keeps the weight constant). The prior then shapes the surface early and photometry alone refines it late. Motivation: a constant 0.05 helped a real scan but cost a synthetic figure its fine detail (F@0.1 0.975 to 0.866) and smoothed small studs, as Marigold normals on such figures are off by a median of 18 to 28 degrees against ground truth, and more where the image shows texture or shading edges. Ending the decay at NeuS's `anneal-end` (e.g. 0 to 5000 of 10000 steps) leaves the sharp phase of training to the photometric loss.
+
 ## Intrinsic-Image Priors
 
 With `iid_path` in the frames (`scripts/datasets/marigold_priors.py iid`), the nerfstudio dataparser loads Marigold-IID albedo, roughness and metallic maps. `--pipeline.model.iid-albedo-loss-mult` pulls the rendered base colour (the field's `diffuse` output) towards the albedo after matching its per-channel gain, since the base colour's scale is tied to the unknown light; `iid-roughness-loss-mult` and `iid-metallic-loss-mult` pull the rendered roughness and metallic towards theirs. Each is an L1 over the pixels the prior marks valid.
