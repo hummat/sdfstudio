@@ -27,6 +27,7 @@ from torch import Tensor as TensorType
 from torch.nn import Parameter
 
 from sdfstudio.cameras.rays import RayBundle, RaySamples
+from sdfstudio.data.datasets.base_dataset import InputDataset
 from sdfstudio.engine.callbacks import (
     TrainingCallback,
     TrainingCallbackAttributes,
@@ -47,7 +48,11 @@ from sdfstudio.field_components.pbr import (
 from sdfstudio.model_components.losses import nerfstudio_distortion_loss
 from sdfstudio.model_components.ray_samplers import NeuSSampler
 from sdfstudio.model_components.scene_colliders import ObjectCollider
-from sdfstudio.models.base_surface_model import SurfaceModel, SurfaceModelConfig
+from sdfstudio.model_components.visual_hull import SDFGrid, fit_sdf, sdf_grid_loss, visual_hull_sdf
+from sdfstudio.models.base_surface_model import CONSOLE, SurfaceModel, SurfaceModelConfig
+
+HULL_HOLD_LOSS_MULT = 0.1
+"""Weight of the relative SDF error that holds the SDF to the hull during `hull_hold_steps`."""
 
 
 @dataclass
@@ -69,6 +74,16 @@ class NeuSModelConfig(SurfaceModelConfig):
     """Distortion loss multiplier (Mip-NeRF 360 style, single-level)."""
     anneal_end: int = 50000
     """Number of iterations for NeuS cos-anneal schedule. Set to 0 to disable (NeuS2-style)."""
+    hull_init: bool = False
+    """Start the SDF from the object's visual hull instead of the sphere: before the first step, carve the hull from
+    the training images' `fg_mask` and fit the SDF to its signed distance. The hull only sets the start; no loss
+    holds the surface to it afterwards (but see `hull_hold_steps`)."""
+    hull_mask_tolerance: float = 0.1
+    """Share of the views whose mask may miss a point of the hull, but at least one view. With 0 a single bad mask
+    cuts the object."""
+    hull_hold_steps: int = 0
+    """Steps at the start of training, under `hull_init`, in which the photos train the colour and the background
+    only, while a loss holds the SDF to the hull."""
     pbr_occlusion: bool = False
     """NeRO-style occlusion-aware lighting, needs sdf_field.appearance="pbr".
 
@@ -107,6 +122,14 @@ class NeuSModel(SurfaceModel):
         )
 
         self.anneal_end = self.config.anneal_end
+
+        self.hull: SDFGrid | None = None
+        if self.config.hull_init and self.config.sdf_field.inside_outside:
+            raise ValueError(
+                "`hull_init` starts from an object seen from outside: set `sdf_field.inside_outside=False`."
+            )
+        if self.config.hull_hold_steps > 0 and not self.config.hull_init:
+            raise ValueError("`hull_hold_steps` needs `hull_init`.")
 
         if self.config.pbr_occlusion:
             if self.config.sdf_field.appearance != "pbr":
@@ -211,6 +234,27 @@ class NeuSModel(SurfaceModel):
         self, training_callback_attributes: TrainingCallbackAttributes
     ) -> list[TrainingCallback]:
         callbacks = super().get_training_callbacks(training_callback_attributes)
+        if self.config.hull_init:
+            dataset = training_callback_attributes.pipeline.datamanager.train_dataset
+
+            def start_from_hull(step: int) -> None:
+                self.field.hold_sdf = step < self.config.hull_hold_steps
+                if step == 0 or (self.field.hold_sdf and self.hull is None):
+                    self.hull = self._carve_hull(dataset)
+                if step == 0:
+                    loss = fit_sdf(self.field, self.hull)
+                    CONSOLE.log(f"SDF fitted to the visual hull, relative error {loss:.3f}")
+                if not self.field.hold_sdf:
+                    self.hull = None
+
+            callbacks.append(
+                TrainingCallback(
+                    where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
+                    update_every_num_iters=1,
+                    func=start_from_hull,
+                )
+            )
+
         # anneal for cos in NeuS
         if self.anneal_end > 0:
 
@@ -227,6 +271,18 @@ class NeuSModel(SurfaceModel):
             )
 
         return callbacks
+
+    def _carve_hull(self, dataset: InputDataset) -> SDFGrid:
+        """Signed distance to the visual hull of the training images' masks, within the region the rays reach."""
+        if "fg_mask" not in dataset[0]:
+            raise ValueError("`hull_init` needs foreground masks (`fg_mask`) in the training data.")
+        masks = [dataset[i]["fg_mask"][..., 0] > 0.5 for i in range(len(dataset))]
+        return visual_hull_sdf(
+            masks,
+            dataset.cameras.to(self.device),
+            tolerance=self.config.hull_mask_tolerance,
+            region=self._inside_traced_region,
+        )
 
     def sample_and_forward_field(self, ray_bundle: RayBundle) -> dict:
         ray_samples = self.sampler(ray_bundle, sdf_fn=self.field.get_sdf)
@@ -266,5 +322,8 @@ class NeuSModel(SurfaceModel):
         if self.training and self.config.distortion_loss_mult > 0.0:
             assert metrics_dict is not None and "distortion" in metrics_dict
             loss_dict["distortion_loss"] = self.config.distortion_loss_mult * metrics_dict["distortion"]
+        if self.training and self.field.hold_sdf:
+            assert self.hull is not None
+            loss_dict["hull_sdf_loss"] = HULL_HOLD_LOSS_MULT * sdf_grid_loss(self.field, self.hull, 1 << 14)
 
         return loss_dict

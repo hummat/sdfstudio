@@ -665,6 +665,28 @@ geometry (held-out mask IoU 0.938 vs 0.944) and gained 0.7 dB scaled PSNR, Ganda
 under a tilted sheet, IoU 0.08) and c3po lost geometry (F@0.1 visible 0.418 vs 0.475, IoU 0.794 vs 0.939), so use
 ``photo`` with ``neus-grid``, not with ``neus-facto``.
 
+## Hull Start
+
+``--pipeline.model.hull-init True`` (default False) on ``neus-grid``, ``neus`` and ``neus-facto``, with
+``hull-mask-tolerance`` (0.1) and ``hull-hold-steps`` (0). Needs ``fg_mask`` in the data and
+``sdf-field.inside-outside False``. Before the first step the model carves the object's visual hull from the training
+images' masks on a 256^3 grid, turns it into signed distances and fits the SDF to them (1000 Adam steps). The recipe
+then runs as usual, and nothing holds the surface to the hull, so concavities can form.
+
+- ``hull-mask-tolerance``: a point leaves the hull when more than this share of the photos, and at least two photos,
+  show it outside the mask. A photo whose mask runs into the image border has no say about points outside its frame.
+- ``hull-hold-steps N``: in the first ``N`` steps the photos train only the colour and the background, while a loss
+  holds the SDF to the hull. Not measured yet.
+
+Why: from the sphere, the first steps have to find the object's rough shape. With few photos that can fail: the
+sharpness falls instead of rising and the object stays fog, or a part of it never appears. SDFleap
+([arXiv:2612.08739](https://arxiv.org/abs/2612.08739)) starts from a closed coarse mesh of predicted depths for the
+same reason; the hull needs only the masks.
+
+Measured without training: on ``tarian`` and ``warrior-horseback`` at 80, 16 and 8 photos, over 99.9% of the true
+surface lies inside the hull or within half a grid cell of it, also with one wrong mask among 8 or 16 photos and four
+among 80. The true surface lies 0.5 to 1.5 mm under the hull (median).
+
 ## Foreground Ray Sampling
 
 ``--pipeline.datamanager.train-fg-sample-fraction F`` (default 0) and ``train-fg-sample-band`` (default 0.02 of the

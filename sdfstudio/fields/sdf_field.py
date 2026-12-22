@@ -417,6 +417,8 @@ class SDFField(Field):
 
         self._cos_anneal_ratio = 1.0
         self.numerical_gradients_delta = 0.0001
+        self.hold_sdf = False
+        """While set, rendering losses train the colour but neither the SDF nor its sharpness (`hull_hold_steps`)."""
 
     def _build_color_network(self) -> None:
         """Colour MLP of appearance "radiance" (all of the colour) and "reflective" (the specular part)."""
@@ -593,6 +595,8 @@ class SDFField(Field):
             )[0]
 
         inv_s = self.deviation_network.get_variance()  # Single parameter
+        if self.hold_sdf:
+            inv_s = inv_s.detach()
 
         true_cos = (ray_samples.frustums.directions * gradients).sum(-1, keepdim=True)
 
@@ -801,6 +805,9 @@ class SDFField(Field):
                 only_inputs=True,
             )[0]
             sampled_sdf = None
+
+        if self.hold_sdf:
+            sdf, gradients = sdf.detach(), gradients.detach()
 
         if self.config.appearance == "pbr":
             colours = self.get_pbr_outputs(directions_flat, gradients, geo_feature, camera_indices)
