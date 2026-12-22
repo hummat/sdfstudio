@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import copy
 import warnings
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -167,6 +168,27 @@ class ViewerConfig(PrintableConfig):
     """Whether to kill the training job when it has completed. Note this will stop rendering in the viewer."""
 
 
+# Live reporting to a viewer
+@dataclass
+class LiveConfig(PrintableConfig):
+    """What mini-mesh's browser viewer gets to see of a training while it runs. Not saved with the run."""
+
+    attempt_dir: Optional[Path] = None
+    """Directory of mini-mesh's run attempt; scalars, checkpoints and evaluation images are reported there. If None,
+    nothing is reported."""
+    socket: Optional[Path] = None
+    """Unix socket to make for live previews of the field. If None, there are none."""
+    train_share: float = 0.9
+    """Share of the time that training keeps while someone watches the preview or snapshots are taken."""
+    snapshots: Literal["off", "on-demand", "periodic"] = "off"
+    """Coarse meshes of an SDF model while it trains: when the browser asks for one, or every `snapshot_every` steps
+    as well."""
+    snapshot_every: int = 1000
+    """Steps between two periodic snapshots."""
+    snapshot_resolution: int = 160
+    """SDF values along the longest side of the box that a snapshot covers."""
+
+
 from sdfstudio.engine.optimizers import OptimizerConfig
 from sdfstudio.engine.schedulers import SchedulerConfig
 from sdfstudio.pipelines.base_pipeline import VanillaPipelineConfig
@@ -190,6 +212,8 @@ class Config(PrintableConfig):
     """Logging configuration"""
     viewer: ViewerConfig = field(default_factory=ViewerConfig)
     """Viewer configuration"""
+    live: LiveConfig = field(default_factory=LiveConfig)
+    """Live reporting configuration"""
     trainer: TrainerConfig = field(default_factory=TrainerConfig)
     """Trainer configuration"""
     pipeline: VanillaPipelineConfig = field(default_factory=VanillaPipelineConfig)
@@ -272,7 +296,10 @@ class Config(PrintableConfig):
             self.pipeline.datamanager.dataparser.data = portable_path
 
         CONSOLE.log(f"Saving config to: {config_yaml_path}")
-        config_yaml_path.write_text(yaml.dump(self), "utf8")
+        # Where this process reports to says nothing about the run, and other versions do not know the option.
+        saved = copy.copy(self)
+        del saved.live
+        config_yaml_path.write_text(yaml.dump(saved), "utf8")
 
         # Restore original path so running config isn't affected
         if original_data_path is not None:

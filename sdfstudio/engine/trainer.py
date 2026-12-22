@@ -34,6 +34,7 @@ from sdfstudio.engine.callbacks import (
     TrainingCallbackAttributes,
     TrainingCallbackLocation,
 )
+from sdfstudio.engine.live import LiveHook
 from sdfstudio.engine.optimizers import Optimizers, setup_optimizers
 from sdfstudio.pipelines.base_pipeline import VanillaPipeline
 from sdfstudio.utils import profiler, writer
@@ -89,6 +90,7 @@ class Trainer:
     pipeline: VanillaPipeline
     optimizers: Optimizers
     callbacks: list[TrainingCallback]
+    live: LiveHook | None = None
 
     def __init__(self, config: Config, local_rank: int = 0, world_size: int = 1):
         self.config = config
@@ -119,6 +121,9 @@ class Trainer:
         writer.setup_local_writer(
             config.logging, max_iter=config.trainer.max_num_iterations, banner_messages=banner_messages
         )
+        if config.live.attempt_dir is not None and local_rank == 0:
+            self.live = LiveHook(config.live, config.live.attempt_dir)
+            writer.EVENT_WRITERS.append(self.live)
         writer.put_config(name="config", config_dict=dataclasses.asdict(config), step=0)
         profiler.setup_profiler(config.logging)
 
@@ -152,6 +157,8 @@ class Trainer:
         assert self.pipeline.datamanager.train_dataset is not None, "Missing DatsetInputs"
 
         self._init_viewer_state()
+        if self.live:
+            self.live.start(self)
         with TimeWriter(writer, EventName.TOTAL_TRAIN_TIME):
             # max_num_iterations counts the whole run, so a resumed run continues up to it, where the
             # schedulers end, instead of training that many steps more
@@ -198,8 +205,12 @@ class Trainer:
                     self.save_checkpoint(step)
 
                 writer.write_out_storage()
+                if self.live:
+                    self.live.after_step(step)
             # save checkpoint at the end of training
             self.save_checkpoint(step)
+            if self.live:
+                self.live.close(step)
 
             CONSOLE.rule()
             CONSOLE.print("[bold green]:tada: :tada: :tada: Training Finished :tada: :tada: :tada:", justify="center")
@@ -333,6 +344,8 @@ class Trainer:
             for f in self.checkpoint_dir.glob("*"):
                 if f != ckpt_path:
                     f.unlink()
+        if self.live:
+            self.live.after_checkpoint(self.checkpoint_dir)
 
     @profiler.time_function
     def train_iteration(self, step: int) -> tuple[torch.Tensor, dict[str, torch.Tensor], dict[str, torch.Tensor]]:
