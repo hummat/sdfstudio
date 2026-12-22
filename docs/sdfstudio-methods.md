@@ -175,7 +175,7 @@ every surface model, not only `neus-grid`.
 | `--pipeline.model.iid-loss-mult` | float (0.1) | Weight of each enabled prior. |
 | `--pipeline.model.mono-normal-loss-mult` | float (0) | Monocular normal prior; see [Normal Priors for Object Captures](#normal-priors-for-object-captures). |
 | `--pipeline.model.mono-normal-decay-end` | int (0) | Step at which the normal prior's weight has fallen linearly to 0; 0 keeps it constant. |
-| `--pipeline.model.sparse-points-sdf-loss-mult` | float (0) | Weight of the SDF's absolute value at the 3D points in each frame's `sfm_sparse_points_view`. |
+| `--pipeline.model.sparse-points-sdf-loss-mult` | float (0) | Weight of the SDF's absolute value at the 3D points in each frame's `sfm_sparse_points_view`; see [Dense Match Points](#dense-match-points-for-object-captures). |
 | `--pipeline.model.sparse-points-sdf-decay-end` | int (0) | Step at which that weight has fallen linearly to 0; 0 keeps it constant. |
 | `--pipeline.model.pbr-occlusion` | bool (False) | Traced occlusion under `pbr`; see [Traced Occlusion on NeuS](#traced-occlusion-on-neus). |
 | `--pipeline.model.rgb-clip-level` | float (unset) | Clipped-highlight RGB loss; see [RGB Loss](#rgb-loss). |
@@ -315,6 +315,8 @@ Before inventing new losses, consider using the priors that already exist in SDF
   those locations. `sparse_points_sdf_decay_end` fades the constraint out, so photometry alone refines the surface late.
   `nerfstudio-data` reads the points from the text file (`x y z` per line, in the frame of `transform_matrix`) that
   each frame of `transforms.json` names under `sfm_sparse_points_view`; each step uses the points of one frame.
+  `scripts/datasets/dense_points.py` computes such points from learned matches; see
+  [Dense Match Points for Object Captures](#dense-match-points-for-object-captures).
 
 Start with small multipliers; over-regularization can flatten real detail.
 
@@ -492,6 +494,38 @@ The script lists its dependencies as uv inline metadata (diffusers for Marigold,
 - MoGe-3 (`microsoft/moge-3-vitg`): [CC BY-NC-SA 4.0](https://huggingface.co/microsoft/moge-3-vitg), non-commercial use only. The MoGe code is [MIT](https://github.com/microsoft/MoGe/blob/main/LICENSE), its DINOv2 modules Apache 2.0.
 - Metric3D v2 (`JUGGHM/Metric3D` on Hugging Face): the weights repo states no licence. The code is [BSD 2-Clause](https://github.com/YvanYin/Metric3D/blob/main/LICENSE), and the [README](https://github.com/YvanYin/Metric3D#license-and-contact) asks for commercial inquiries to go to the authors. `moge3` uses both models, so its terms are MoGe-3's plus this.
 - Marigold (`prs-eth/marigold-normals-v1-1`, also `prs-eth/marigold-iid-appearance-v1-1` for `iid`): [CreativeML Open RAIL++-M](https://huggingface.co/prs-eth/marigold-normals-v1-1), which allows commercial use under its use restrictions. The code is [Apache 2.0](https://github.com/prs-eth/Marigold/blob/main/LICENSE.txt). Marigold is the choice where the MoGe-3 terms rule a use out.
+
+### Dense Match Points for Object Captures
+
+`scripts/datasets/dense_points.py DATA_DIR` turns learned image matches into 3D points on the object and names them in each frame's `sfm_sparse_points_view`. It reads the same data as `mono_priors.py`: nerfstudio format, RGBA images with the object mask in alpha. Training then pulls the SDF to zero at the points:
+
+```
+uv run scripts/datasets/dense_points.py data/my-object --train-split-fraction 0.95
+sdf-train neus-grid --pipeline.model.sparse-points-sdf-loss-mult 0.1 nerfstudio-data --data data/my-object --train-split-fraction 0.95
+```
+
+Pass the same split fraction to both (0.9 is the default of both), so that no held-out image contributes points. [RoMa v2](https://github.com/Parskatt/RoMaV2) matches each training image with the eight others closest in viewing direction. A pixel becomes a point when at least three of them agree on its depth to within a pixel and their rays meet at 15 degrees or more. A match has to lead back to its pixel and land on the other image's mask. The points are averaged in voxels of 1/375 of the `object_bound` radius, or 1/2000 of the median camera distance where transforms.json has no bound. OpenCV lens distortion is accounted for; fisheye images need undistorting first.
+
+Motivation: with the photometric loss alone, the surface can end up a millimetre off in recesses that few cameras see into. On warrior-horseback the default recipe leaves 4.1% of the visible surface more than 0.25 mm off (median 0.46 mm), and the points on those parts are off by a median of 0.05 mm.
+
+Measured on the grid recipe (`neus-grid`, 10k steps, two rendered figures with ground truth), F@0.1 / F@0.05 mm on the surface the training cameras see:
+
+| scene, seed | weight | points | without | change |
+|---|---|---|---|---|
+| warrior-horseback, 42 | 0.1 | 0.931 / 0.826 | 0.918 / 0.819 | +0.013 / +0.007 |
+| warrior-horseback, 7 | 0.1 | 0.930 / 0.811 | 0.919 / 0.822 | +0.011 / -0.011 |
+| warrior-horseback, 42 | 0.1, decayed to 0 by step 5000 | 0.923 / 0.818 | 0.918 / 0.819 | +0.005 / -0.001 |
+| tarian, 42 | 0.1 | 0.893 / 0.833 | 0.889 / 0.825 | +0.004 / +0.008 |
+
+Five runs of the warrior-horseback control with seed 42 spread over 0.003 at 0.1 mm and 0.021 at 0.05 mm, and three of the tarian control over 0.003 at 0.1 mm. The gain at 0.1 mm on warrior-horseback is therefore real, tarian's is about the size of the noise, and at 0.05 mm no gain is shown. The controls for seed 7 and for tarian come from separate runs of the same recipe on slightly older code.
+
+The gain sits in recesses and folds. On warrior-horseback the share of recessed surface off by more than 0.25 mm fell from 24.8% to 20.9% and 20.5% (seeds 42 and 7, both against the seed 42 control), and on concave parts from 10.0% to 6.5% and 6.3%. Open surface, 70% of the figure, had 0.5% off before and 0.3% and 0.2% after. Areas with little image contrast gain no more than the rest: there the default surface is already closer to the truth than the points are.
+
+Keep the weight constant. The decayed run gained less, on one seed. In runs of 3k steps a weight of 1 scored higher than 0.1 at 0.1 mm (0.877 against 0.871) but lower at 0.05 mm (0.677 against 0.691), and its 90th-percentile accuracy error was 0.89 mm against 0.22.
+
+Matching 84 images of 0.6 megapixels takes about 4 minutes on an RTX 4070 and 7.6 GB of its memory. The first run downloads 1.1 GB of weights. A data dir whose images, cameras, bound and split are unchanged keeps its points.
+
+RoMa's code is [MIT](https://github.com/Parskatt/RoMaV2/blob/main/LICENSE), but its weights contain Meta's DINOv3 backbone, and it runs DINOv3's code, both under the [DINOv3 License](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md). That licence allows commercial use. It forbids military, nuclear and espionage uses, work on guns or illegal weapons, and anything subject to ITAR, bars users who are targets of trade sanctions, and forbids reverse engineering. If you publish research that used it you must acknowledge DINOv3, and if you pass on the model or a derivative you must do so under the same licence with a copy of it. The script downloads both; this repository contains neither.
 
 ## Intrinsic-Image Priors
 

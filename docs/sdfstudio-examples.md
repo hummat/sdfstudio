@@ -16,6 +16,7 @@ The few changes that measured a difference (results in `docs/sdfstudio-methods.m
 - 20k steps instead of 10k: `--trainer.max-num-iterations 20001 --optimizers.fields.scheduler.max-steps 20000 --optimizers.field-background.scheduler.max-steps 20000`
 - Data on a plain background instead of photos: `--pipeline.model.background cutout`
 - A monocular normal prior (`scripts/datasets/mono_priors.py normals DATA --model moge3` first): `--pipeline.model.mono-normal-loss-mult 0.064 --pipeline.model.mono-normal-decay-end 5000`
+- Points from dense image matches (`scripts/datasets/dense_points.py DATA` first): `--pipeline.model.sparse-points-sdf-loss-mult 0.1`
 - Roughness from an intrinsic-image prior (`scripts/datasets/mono_priors.py iid DATA` first): `--pipeline.model.iid-priors roughness`
 - Traced ambient occlusion for the material maps (costs fine detail on some scenes): `--pipeline.model.pbr-occlusion True`
 - Blown highlights on glossy objects: `--pipeline.model.rgb-clip-level 0.98`

@@ -168,3 +168,9 @@ For nerfstudio-format data whose images are RGBA with the object mask in alpha, 
 ```bash
 uv run scripts/datasets/mono_priors.py normals data/my-object --model moge3
 ```
+
+`scripts/datasets/dense_points.py` computes 3D points on the object from dense matches between the training images of the same data and sets each frame's `sfm_sparse_points_view`, a text file with one `x y z` per line in the frame of `transform_matrix`. `--pipeline.model.sparse-points-sdf-loss-mult` weights the loss on them; see [Dense Match Points for Object Captures](sdfstudio-methods.md#dense-match-points-for-object-captures).
+
+```bash
+uv run scripts/datasets/dense_points.py data/my-object
+```
