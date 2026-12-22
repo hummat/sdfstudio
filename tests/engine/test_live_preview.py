@@ -22,7 +22,7 @@ from test_live import _attempt, _config, _records, _train
 from sdfstudio.configs.base_config import Config
 from sdfstudio.engine import live_preview
 from sdfstudio.engine.live_preview import Budget, Preview, undisturbed
-from sdfstudio.model_components.ray_samplers import ProposalNetworkSampler
+from sdfstudio.model_components.ray_samplers import NeuSSampler, ProposalNetworkSampler
 from sdfstudio.models.base_model import Model
 
 BALL = 0.5  # the radius of the model below
@@ -246,6 +246,32 @@ def test_a_failing_render_leaves_the_training_as_it_was(preview: Preview) -> Non
     assert torch.equal(torch.get_rng_state(), before)
     browser.read()
     assert browser.read()[0]["problem"] == "RuntimeError: a bug"
+
+
+def test_only_the_still_gets_all_the_samples(preview: Preview, monkeypatch: pytest.MonkeyPatch) -> None:
+    model = preview.model
+    render, counts = model.forward, []
+    model.sampler = NeuSSampler(num_samples=64, num_samples_importance=64)
+    monkeypatch.setattr(model, "forward", lambda rays: counts.append(model.sampler.num_samples) or render(rays))
+    browser = Browser(preview.link.path)
+    browser.look(rev=1)
+    browser.say("credit")
+    _heard(preview, (1, 0))
+    _steps(preview, 1)
+    assert counts and set(counts) == {live_preview.DRAFT_SAMPLES[0]} and model.sampler.num_samples == 64
+    counts.clear()
+    browser.look(rev=2, height=16)
+    browser.say("credit")
+    browser.say("field.pause", ttl_s=20)
+    _heard(preview, (2, 0))
+    training = threading.Thread(target=_steps, args=(preview, 1))
+    training.start()
+    browser.frame()
+    while browser.frame()[0]["passes"] < live_preview.PASSES:
+        browser.say("credit")
+    browser.say("field.pause", ttl_s=0)
+    training.join(5)
+    assert counts[-live_preview.PASSES :] == [64] * live_preview.PASSES
 
 
 def _facto(dataset: Path) -> Config:

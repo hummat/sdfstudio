@@ -119,7 +119,7 @@ class LiveHook(writer.Writer):
             CONSOLE.print("[bold yellow]No live preview: it works with one GPU only")
         elif self.config.socket is not None:
             try:
-                self.preview = Preview(self.config.socket, trainer.pipeline.model, self.budget)
+                self.preview = Preview(self.config.socket, trainer.pipeline.model, self.budget, trainer.mixed_precision)
             except OSError as error:
                 CONSOLE.print(f"[bold yellow]No live preview: {error}")
         if self.config.snapshots != "off":

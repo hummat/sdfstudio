@@ -31,7 +31,7 @@ import threading
 import time
 import zlib
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -43,7 +43,7 @@ from rich.console import Console
 from torch import Tensor
 
 from sdfstudio.cameras.cameras import Cameras
-from sdfstudio.model_components.ray_samplers import ProposalNetworkSampler
+from sdfstudio.model_components.ray_samplers import NeuSSampler, ProposalNetworkSampler
 from sdfstudio.models.base_model import Model
 from sdfstudio.utils import colormaps
 
@@ -54,6 +54,7 @@ MIN_HEIGHT = 120  # below that a frame shows too little
 MAX_HEIGHT = 1080
 QUICK = 0.1  # seconds for the first frame of a new view while training is held
 PASSES = 16  # of a refined still
+DRAFT_SAMPLES = (32, 16)  # per ray of NeuS: evenly spread, and added near the surface
 MAX_CREDITS = 2
 MAX_OOMS = 3
 JPEG_QUALITY = 85
@@ -216,18 +217,34 @@ def undisturbed(model: Model) -> Iterator[None]:
                 sampler._steps_since_update = steps
 
 
+@contextmanager
+def _draft(model: Model) -> Iterator[None]:
+    """Fewer samples per ray: a frame that is soon replaced had better come early."""
+    sampler = getattr(model, "sampler", None)
+    if not isinstance(sampler, NeuSSampler):
+        yield
+        return
+    counts = sampler.num_samples, sampler.num_samples_importance
+    sampler.num_samples, sampler.num_samples_importance = map(min, counts, DRAFT_SAMPLES)
+    try:
+        yield
+    finally:
+        sampler.num_samples, sampler.num_samples_importance = counts
+
+
 class Preview:
     """Answers the browser at the socket PATH with renders of MODEL that BUDGET allows."""
 
-    def __init__(self, path: Path, model: Model, budget: Budget) -> None:
+    def __init__(self, path: Path, model: Model, budget: Budget, mixed_precision: bool = False) -> None:
         self.model = model
         self.budget = budget
+        self._mixed_precision = mixed_precision
         with undisturbed(model):  # which outputs the model has depends on its options
             rays = _camera(_LOOK, 1, 1).to(model.device).generate_rays(0, keep_shape=True).flatten()
             outputs = model(rays)
         self.channels = [channel for channel, name in OUTPUTS.items() if name in outputs]
         self.link = Link(path)
-        self._rate: float | None = None  # rays per second
+        self._rate: float | None = None  # rays per second of a draft
         self._chunk = model.config.eval_num_rays_per_chunk
         self._max_height = MAX_HEIGHT
         self._ooms = 0
@@ -354,11 +371,11 @@ class Preview:
         self,
         client: Client,
         height: int,
-        shift: tuple[float, float] = (0.0, 0.0),
+        shift: tuple[float, float] | None = None,
         held: tuple[int, int] | None = None,
     ) -> Picture | None:
-        """CLIENT's view at HEIGHT, its pixels SHIFTed; None when memory ran out or, with HELD, when the browser
-        no longer holds training for that view."""
+        """CLIENT's view at HEIGHT: a draft or, with SHIFT, a pass of the refined still with its pixels moved by that.
+        None when memory ran out or, with HELD, when the browser no longer holds training for that view."""
         settings, command = client.settings, client.camera
         assert command is not None
         channel = settings["channel"] if settings["channel"] in self.channels else "rgb"
@@ -366,16 +383,19 @@ class Preview:
         start = time.monotonic()
         width = max(1, round(height * command["width"] / command["height"]))
         try:
-            rays = _camera(command, height, width, shift).to(self.model.device).generate_rays(0, keep_shape=True)
+            camera = _camera(command, height, width, shift or (0.0, 0.0)).to(self.model.device)
+            rays = camera.generate_rays(0, keep_shape=True)
             chunks: dict[str, list[Tensor]] = {name: [] for name in names}
-            for first in range(0, height * width, self._chunk):
-                if held and (
-                    self.link.client is not client or client.view != held or client.hold_until <= time.monotonic()
-                ):
-                    return None
-                outputs = self.model(rays.get_row_major_sliced_ray_bundle(first, first + self._chunk))
-                for name in names:
-                    chunks[name].append(outputs[name].float().cpu())
+            precision = torch.autocast(torch.device(self.model.device).type, enabled=self._mixed_precision)
+            with precision, _draft(self.model) if shift is None else nullcontext():
+                for first in range(0, height * width, self._chunk):
+                    if held and (
+                        self.link.client is not client or client.view != held or client.hold_until <= time.monotonic()
+                    ):
+                        return None
+                    outputs = self.model(rays.get_row_major_sliced_ray_bundle(first, first + self._chunk))
+                    for name in names:
+                        chunks[name].append(outputs[name].float().cpu())
         except torch.cuda.OutOfMemoryError:
             self._ooms += 1
             self._max_height //= 2
@@ -386,8 +406,9 @@ class Preview:
             return None
         images = {name: torch.cat(parts).view(height, width, -1) for name, parts in chunks.items()}
         seconds = time.monotonic() - start
-        rate = height * width / seconds
-        self._rate = rate if self._rate is None else 0.7 * self._rate + 0.3 * rate
+        if shift is None:
+            rate = height * width / seconds
+            self._rate = rate if self._rate is None else 0.7 * self._rate + 0.3 * rate
         depth, seen = images["depth"], images["accumulation"]
         colour = images[OUTPUTS[channel]]
         if channel == "depth":
