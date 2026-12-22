@@ -161,6 +161,7 @@ def load_roma() -> torch.nn.Module:
             f"RoMa v2 is missing ({error}). Run this script with `uv run --script`, which installs it, or put "
             f"src/ of {ROMA_REPO} on PYTHONPATH."
         ) from error
+    torch.set_float32_matmul_precision("highest")  # RoMa refuses to run with less
     return RoMaV2()
 
 
