@@ -59,8 +59,8 @@ def _span(model: SurfaceModel, grid: Grid, rays: RayBundle) -> tuple[Tensor, Ten
 
 @torch.no_grad()
 def aim(model: SurfaceModel, grid: Grid, rays: RayBundle, samples: int) -> tuple[Tensor, Tensor]:
-    """Which RAYS [N] can meet the object, as indices [M], and the edges [M, SAMPLES + 1] of the pieces of each that
-    matter equally."""
+    """Which RAYS [N] can meet the object, as indices [M], and where to look along each [M, SAMPLES, 2]: the middle and
+    the length of pieces that matter equally."""
     near, far = _span(model, grid, rays)
     steps = torch.linspace(0, 1, MARCHES + 1, device=near.device)
     edges = near + (far - near) * steps  # [N, MARCHES + 1]
@@ -80,15 +80,18 @@ def aim(model: SurfaceModel, grid: Grid, rays: RayBundle, samples: int) -> tuple
     low, high = done.gather(-1, after - 1), done.gather(-1, after)
     share = ((wanted - low) / (high - low)).clamp(0, 1)
     where = edges[hit]
-    return hit, torch.lerp(where.gather(-1, after - 1), where.gather(-1, after), share)
+    edges = torch.lerp(where.gather(-1, after - 1), where.gather(-1, after), share)
+    starts, ends = edges[:, :-1], edges[:, 1:]
+    # NeuS takes the SDF for a straight line along a piece. Along a ray that only brushes the object it is not, and a
+    # long piece would become solid.
+    return hit, torch.stack([(starts + ends) / 2, (ends - starts).clamp_max(grid.spacing)], dim=-1)
 
 
 @torch.no_grad()
-def render(model: SurfaceModel, rays: RayBundle, edges: Tensor) -> dict[str, Tensor]:
-    """What RAYS [M] see of the object when sampled between EDGES [M, S + 1]: every channel [M, 1 or 3] times its
+def render(model: SurfaceModel, rays: RayBundle, places: Tensor) -> dict[str, Tensor]:
+    """What RAYS [M] see of the object when sampled at PLACES [M, S, 2], as `aim` gives them: every channel [M, 1 or 3] times its
     opacity, `accumulation` [M, 1] and `depth` [M, 1], the distance along the ray times opacity."""
-    starts, ends = edges[:, :-1, None], edges[:, 1:, None]
-    centres, widths = (starts + ends) / 2, ends - starts
+    centres, widths = places.split(1, dim=-1)
     # Models evaluate a sample at its start and weigh it by what lies around that point.
     samples = rays.get_ray_samples(bin_starts=centres, bin_ends=centres + widths)
     neus = isinstance(model, NeuSModel)

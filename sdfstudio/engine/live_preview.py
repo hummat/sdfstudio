@@ -290,11 +290,11 @@ class Picture:
 
 @dataclass
 class Pass:
-    """One look at every pixel, in pieces. `edges` [M, S + 1] belong to the pixels `hit` [M] that see the object."""
+    """One look at every pixel, in pieces. `places` [M, S, 2] belong to the pixels `hit` [M] that see the object."""
 
     rays: RayBundle
     hit: Tensor
-    edges: Tensor
+    places: Tensor
     done: int = 0
     pieces: list[dict[str, Tensor]] = field(default_factory=list)
 
@@ -511,7 +511,7 @@ class Preview:
             count = max(256, int(PIECE * self._rate / SAMPLES))
             of = slice(part.done, part.done + count)
             with self._rendering():
-                part.pieces.append(live_picture.render(self.model, part.rays[part.hit[of]], part.edges[of]))
+                part.pieces.append(live_picture.render(self.model, part.rays[part.hit[of]], part.places[of]))
             part.done += count
             if torch.cuda.is_initialized():
                 torch.cuda.synchronize()
@@ -530,12 +530,12 @@ class Preview:
         shift = (_halton(index % PASSES, 2), _halton(index % PASSES, 3))
         camera = _camera(picture.client.camera, picture.height, picture.width, shift).to(self.model.device)
         rays = camera.generate_rays(0, keep_shape=True).flatten()
-        hits, edges = [], []
+        hits, places = [], []
         for first in range(0, len(rays), RAYS):
-            hit, edge = live_picture.aim(self.model, self._shape.grid, rays[first : first + RAYS], SAMPLES)
+            hit, place = live_picture.aim(self.model, self._shape.grid, rays[first : first + RAYS], SAMPLES)
             hits.append(hit + first)
-            edges.append(edge)
-        part = Pass(rays, torch.cat(hits), torch.cat(edges))
+            places.append(place)
+        part = Pass(rays, torch.cat(hits), torch.cat(places))
         self._cover = max(0.02, len(part.hit) / len(rays))
         return part
 
