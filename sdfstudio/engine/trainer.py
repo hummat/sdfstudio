@@ -122,7 +122,7 @@ class Trainer:
             config.logging, max_iter=config.trainer.max_num_iterations, banner_messages=banner_messages
         )
         if config.live.attempt_dir is not None and local_rank == 0:
-            self.live = LiveHook(config.live.attempt_dir)
+            self.live = LiveHook(config.live, config.live.attempt_dir)
             writer.EVENT_WRITERS.append(self.live)
         writer.put_config(name="config", config_dict=dataclasses.asdict(config), step=0)
         profiler.setup_profiler(config.logging)

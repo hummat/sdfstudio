@@ -14,7 +14,7 @@ import pytest
 import torch
 from PIL import Image
 
-from sdfstudio.configs.base_config import Config
+from sdfstudio.configs.base_config import Config, LiveConfig
 from sdfstudio.configs.method_configs import method_configs
 from sdfstudio.configs.migration import load_config
 from sdfstudio.data.dataparsers.blender_dataparser import BlenderDataParserConfig
@@ -43,8 +43,8 @@ def _records(attempt: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
-def _config(dataset: Path) -> Config:
-    config = copy.deepcopy(method_configs["neus"])
+def _config(dataset: Path, method: str = "neus") -> Config:
+    config = copy.deepcopy(method_configs[method])
     config.output_dir, config.experiment_name, config.timestamp = dataset / "train", "lego", "run"
     config.vis = "tensorboard"
     config.logging.steps_per_log = 1
@@ -58,7 +58,8 @@ def _config(dataset: Path) -> Config:
     manager.train_num_rays_per_batch = 4
     manager.eval_camera_res_scale_factor = 1.0
     config.pipeline.model.eval_num_rays_per_chunk = 512
-    config.pipeline.model.num_samples = config.pipeline.model.num_samples_importance = 4
+    if method == "neus":
+        config.pipeline.model.num_samples = config.pipeline.model.num_samples_importance = 4
     return config
 
 
@@ -112,7 +113,7 @@ def test_reporting_changes_nothing_in_the_training(tmp_path: Path) -> None:
 
 def test_values_that_are_not_finite_are_reported_as_missing(tmp_path: Path) -> None:
     attempt = _attempt(tmp_path)
-    hook = LiveHook(attempt)
+    hook = LiveHook(LiveConfig(), attempt)
     hook.write_scalar("loss", torch.tensor(float("nan")), step=3)
     hook.write_scalar("psnr", 20.0, step=5)
     hook.close(step=5)

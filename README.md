@@ -229,7 +229,7 @@ sdf-train neus-facto --help
 
 Nerfstudio supports three different methods to track training progress, using the viewer, [tensorboard](https://www.tensorflow.org/tensorboard), and [Weights and Biases](https://wandb.ai/site). These visualization tools can also be used in SDFStudio. You can specify which visualizer to use by appending `--vis {viewer, tensorboard, wandb}` to the training command. Note that only one may be used at a time. Additionally the viewer only works for methods that are fast (ie. `NeuS-facto` and `NeuS-acc`), for slower methods like `NeuS-facto-bigmlp`, use the other loggers.
 
-Runs started from [mini-mesh](https://github.com/hummat/mini-mesh)'s browser viewer also report their scalars, checkpoints and evaluation images to it. mini-mesh passes `--live.attempt-dir` for that; without the option nothing is reported, and training gives the same result either way. Evaluation images need `--vis tensorboard` or `--vis wandb`.
+Runs started from [mini-mesh](https://github.com/hummat/mini-mesh)'s browser viewer also report their scalars, checkpoints and evaluation images to it. mini-mesh passes `--live.attempt-dir` for that. With `--live.socket` the viewer can also show the field from any camera while it trains; training keeps `--live.train-share` of the time (0.9 by default), and the preview works with one GPU only. Without these options nothing is reported or rendered, and training gives the same result either way. Evaluation images need `--vis tensorboard` or `--vis wandb`.
 
 ## 5. Using Custom Data
 

@@ -176,6 +176,10 @@ class LiveConfig(PrintableConfig):
     attempt_dir: Optional[Path] = None
     """Directory of mini-mesh's run attempt; scalars, checkpoints and evaluation images are reported there. If None,
     nothing is reported."""
+    socket: Optional[Path] = None
+    """Unix socket to make for live previews of the field. If None, there are none."""
+    train_share: float = 0.9
+    """Share of the time that training keeps while someone watches the preview."""
 
 
 from sdfstudio.engine.optimizers import OptimizerConfig

@@ -19,7 +19,8 @@ appends one JSON record per line to a file of its own in the attempt's `producer
 scalars, the checkpoints and the evaluation images. mini-mesh's `viewer/protocol/producer.schema.json` describes
 the records.
 
-Reporting only reads what the trainer already logs, so the training is the same with and without it. When a
+Reporting only reads what the trainer already logs, and the preview (live_preview.py) puts back what it changes, so
+the training is the same with and without them. When a
 record cannot be written, reporting stops and the training goes on.
 """
 
@@ -39,9 +40,11 @@ from PIL import Image
 from rich.console import Console
 from torch import Tensor
 
+from sdfstudio.engine.live_preview import Preview
 from sdfstudio.utils import writer
 
 if TYPE_CHECKING:
+    from sdfstudio.configs.base_config import LiveConfig
     from sdfstudio.engine.trainer import Trainer
 
 CONSOLE = Console(width=120)
@@ -86,8 +89,10 @@ class Producer:
 class LiveHook(writer.Writer):
     """What the trainer calls, and the event writer that sees everything it logs."""
 
-    def __init__(self, attempt: Path) -> None:
+    def __init__(self, config: LiveConfig, attempt: Path) -> None:
+        self.config = config
         self.producer = Producer(attempt)
+        self.preview: Preview | None = None
         self._steps = 0
         self._scalars: dict[str, tuple[int, Any]] = {}
         self._reported = 0.0
@@ -106,12 +111,19 @@ class LiveHook(writer.Writer):
         except ValueError as error:
             self.producer.fail(error)
             return
+        if self.config.socket is not None and trainer.world_size > 1:
+            CONSOLE.print("[bold yellow]No live preview: it works with one GPU only")
+        elif self.config.socket is not None:
+            try:
+                self.preview = Preview(self.config.socket, trainer.pipeline.model, self.config.train_share)
+            except OSError as error:
+                CONSOLE.print(f"[bold yellow]No live preview: {error}")
         offer = {
             "run": run,
             "start_step": trainer._start_step,
             "steps": self._steps,
-            "train_share": 1.0,
-            "channels": [],
+            "train_share": self.config.train_share if self.preview else 1.0,
+            "channels": self.preview.channels if self.preview else [],
             "snapshots": "off",
             "snapshot_every": 0,
         }
@@ -144,6 +156,8 @@ class LiveHook(writer.Writer):
         self._images.clear()
         if time.monotonic() - self._reported >= SCALAR_INTERVAL:
             self._report_scalars(step)
+        if self.preview:
+            self.preview.after_step(step)
 
     def after_checkpoint(self, directory: Path) -> None:
         """Report the checkpoints that DIRECTORY gained and lost."""
@@ -154,6 +168,8 @@ class LiveHook(writer.Writer):
 
     def close(self, step: int) -> None:
         """Training ended with STEP."""
+        if self.preview:
+            self.preview.close()
         self._report_scalars(step)
         self._encoder.shutdown()
 
