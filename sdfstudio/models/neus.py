@@ -53,6 +53,13 @@ from sdfstudio.models.base_surface_model import CONSOLE, SurfaceModel, SurfaceMo
 
 HULL_HOLD_LOSS_MULT = 0.1
 """Weight of the relative SDF error that holds the SDF to the hull during `hull_hold_steps`."""
+SHARPNESS_CHECK = (2000, 100.0)
+"""Step at which an object's surface should be sharper than this `s_val`. Of 382 neus-grid and neus-facto runs on
+objects, those that ended as fog were below 90 here, and nearly all good ones above 150."""
+SOFT_SURFACE = (
+    "Usual causes are wrong camera poses or masks, too few photos, and dark glossy surfaces. For the last two, "
+    "`--pipeline.model.hull-init True` or `--pipeline.model.sdf-field.appearance radiance` can help."
+)
 
 
 @dataclass
@@ -252,6 +259,25 @@ class NeuSModel(SurfaceModel):
                     where_to_run=[TrainingCallbackLocation.BEFORE_TRAIN_ITERATION],
                     update_every_num_iters=1,
                     func=start_from_hull,
+                )
+            )
+
+        if self.config.sdf_field.use_grid_feature and 0 < self.config.anneal_end <= 5000:  # the recipes measured
+            check_step, least = SHARPNESS_CHECK
+
+            def warn_if_soft(step: int) -> None:
+                s_val = self.field.deviation_network.get_variance().item()
+                if s_val < least:
+                    CONSOLE.log(
+                        f"[bold yellow]WARNING: the surface is still a soft fog at step {step} (s_val {s_val:.0f}, "
+                        f"usually above {least:.0f}), so the mesh will probably be unusable. {SOFT_SURFACE}"
+                    )
+
+            callbacks.append(
+                TrainingCallback(
+                    where_to_run=[TrainingCallbackLocation.AFTER_TRAIN_ITERATION],
+                    iters=(check_step,),
+                    func=warn_if_soft,
                 )
             )
 
