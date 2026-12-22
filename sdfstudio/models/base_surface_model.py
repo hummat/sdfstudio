@@ -601,7 +601,12 @@ class SurfaceModel(Model):
             field_outputs_bg = self.field_background(ray_samples_bg)
             weights_bg = ray_samples_bg.get_weights(field_outputs_bg[FieldHeadNames.DENSITY])
 
-            rgb_bg = self.renderer_rgb(rgb=field_outputs_bg[FieldHeadNames.RGB], weights=weights_bg)
+            # Nothing lies behind the background, so its last sample takes the light its density lets through. A
+            # background that may stay transparent, because it learns too slowly or its density collapses, leaves
+            # the backdrop to the SDF, which paints it on walls around the object.
+            rgb_bg = RGBRenderer.combine_rgb(
+                field_outputs_bg[FieldHeadNames.RGB], weights_bg, background_color="last_sample"
+            )
 
             # merge background color to foreground color
             rgb = rgb + bg_transmittance * rgb_bg

@@ -648,6 +648,14 @@ fills the box, since the background field only replaces samples outside the unit
 
 ``--pipeline.model.fg-mask-loss-mult`` overrides the mask-loss weight either choice implies.
 
+Where the background is rendered behind the box, it is always opaque: its last sample takes whatever light its density
+lets through. Before, the field could become transparent (at a learning rate of 1e-2 its density can collapse within
+a few steps, at 5e-4 it grows too slowly), and the SDF then painted the backdrop on walls around the object. On photos
+of one miniature on white this happened in 4 of 8 finished runs, and with the opaque background in none of 11.
+Tarian and Gandalf score as before (F@0.1 visible 0.889 in both, held-out mask IoU 0.945 and 0.946). The guarantee
+does not cover ``neus-facto`` without the object collider, which merges the background into samples
+outside the unit sphere.
+
 Why: under the object bound a ``neus-facto`` background field never saw a sample, so a run on photo backgrounds
 painted the background with object density and filled the box.
 

@@ -16,9 +16,9 @@ NUM_SAMPLES = 16
 OBJECT_RGB = 0.25
 
 
-def _model(monkeypatch, background: str, sdf_alpha: float) -> NeuSFactoModel:
+def _model(monkeypatch, background: str, sdf_alpha: float, bg_density: float = 1e3) -> NeuSFactoModel:
     """neus-facto under a 0.5-half-extent box, fields stubbed: the SDF has alpha SDF_ALPHA at every sample and colour
-    OBJECT_RGB, the background field is opaque white."""
+    OBJECT_RGB, the background field is white with density BG_DENSITY."""
     scene_box = SceneBox(
         aabb=torch.tensor([[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]]),
         collider_type="object",
@@ -56,7 +56,7 @@ def _model(monkeypatch, background: str, sdf_alpha: float) -> NeuSFactoModel:
     def background_field(ray_samples):
         shape = ray_samples.frustums.starts.shape[:-1]
         return {
-            FieldHeadNames.DENSITY: torch.full((*shape, 1), 1e3),
+            FieldHeadNames.DENSITY: torch.full((*shape, 1), bg_density),
             FieldHeadNames.RGB: torch.ones(*shape, 3),
         }
 
@@ -67,15 +67,17 @@ def _model(monkeypatch, background: str, sdf_alpha: float) -> NeuSFactoModel:
 
 
 @pytest.mark.parametrize(
-    ("background", "sdf_alpha", "expected_rgb"),
+    ("background", "sdf_alpha", "bg_density", "expected_rgb"),
     [
-        pytest.param("photo", 0.0, 1.0, id="empty-box-shows-background"),
-        pytest.param("photo", 1.0, OBJECT_RGB, id="object-hides-background"),
-        pytest.param("cutout", 0.0, 0.0, id="cutout-keeps-background-colour"),
+        pytest.param("photo", 0.0, 1e3, 1.0, id="empty-box-shows-background"),
+        # else the SDF has to paint the backdrop, on walls around the object
+        pytest.param("photo", 0.0, 0.0, 1.0, id="background-without-density-still-shows"),
+        pytest.param("photo", 1.0, 1e3, OBJECT_RGB, id="object-hides-background"),
+        pytest.param("cutout", 0.0, 1e3, 0.0, id="cutout-keeps-background-colour"),
     ],
 )
-def test_background_shows_behind_the_object_box(monkeypatch, background, sdf_alpha, expected_rgb):
-    model = _model(monkeypatch, background, sdf_alpha)
+def test_background_shows_behind_the_object_box(monkeypatch, background, sdf_alpha, bg_density, expected_rgb):
+    model = _model(monkeypatch, background, sdf_alpha, bg_density)
     rays = RayBundle(
         origins=torch.tensor([[0.0, 0.0, -3.0]]),
         directions=torch.tensor([[0.0, 0.0, 1.0]]),
