@@ -26,14 +26,12 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from torch import Tensor
 
 from sdfstudio.engine.live_preview import Budget, undisturbed
-from sdfstudio.model_components.scene_colliders import ObjectCollider
+from sdfstudio.engine.live_shape import evaluate
 from sdfstudio.models.base_surface_model import SurfaceModel
 
 KEPT = 10  # meshes per attempt
-POINTS = 1 << 16  # evaluated at once
 NO_TIME = "the snapshot before it was still in the works"
 PATIENCE = 60  # seconds that the end of a training waits for its last mesh
 
@@ -88,49 +86,23 @@ class Snapshots:
         return self.folder / f"{step:06d}.ply"
 
     def _take(self, step: int) -> None:
-        grid = self.folder / f"{step:06d}.npz"
+        file = self.folder / f"{step:06d}.npz"
         try:
-            sdf, origin, spacing = self._evaluate()
+            with undisturbed(self.model):
+                grid = evaluate(self.model, self.resolution)
+            sdf, origin = grid.sdf.half().cpu().numpy(), grid.origin.cpu().numpy()
             if not sdf.min() < 0 < sdf.max():
                 self.skipped(step, "the field has no surface yet")
                 return
             self.folder.mkdir(parents=True, exist_ok=True)
-            np.savez(grid, sdf=sdf, origin=origin, spacing=spacing)
-            command = [sys.executable, "-m", "sdfstudio.utils.grid_mesh", grid, self._path(step)]
+            np.savez(file, sdf=sdf, origin=origin, spacing=grid.spacing)
+            command = [sys.executable, "-m", "sdfstudio.utils.grid_mesh", file, self._path(step)]
             self._work = step, subprocess.Popen(command)
         except torch.cuda.OutOfMemoryError:
             torch.cuda.empty_cache()
             self.skipped(step, "the GPU has too little memory left")
         except OSError as error:
             self.skipped(step, str(error))
-
-    def _evaluate(self) -> tuple[np.ndarray, np.ndarray, float]:
-        """The SDF on a grid with cubic cells over the object's box or, without one, the space that export covers;
-        the position of its first value and the distance between two."""
-        collider = self.model.collider
-        half = torch.ones(3)
-        if isinstance(collider, ObjectCollider):
-            half = (collider.rotation.abs() @ collider.half_extents).cpu().clamp_max(collider.radius)
-        spacing = 2 * float(half.max()) / (self.resolution - 3)
-        half = half + spacing  # a value outside on each side closes the mesh
-        counts = torch.ceil(2 * half / spacing).long() + 1
-        axes = [torch.arange(int(n)) * spacing - h for n, h in zip(counts, half)]
-        sdf = torch.empty([len(axis) for axis in axes], dtype=torch.float16)
-        plane = torch.cartesian_prod(axes[1], axes[2])
-        layers = max(1, POINTS // len(plane))
-        with undisturbed(self.model):
-            for first in range(0, len(axes[0]), layers):
-                x = axes[0][first : first + layers]
-                points = torch.cat([x.repeat_interleave(len(plane))[:, None], plane.repeat(len(x), 1)], dim=-1)
-                sdf[first : first + layers] = self._sdf(points.to(self.model.device)).view(len(x), *sdf.shape[1:])
-        return sdf.numpy(), -half.numpy(), spacing
-
-    def _sdf(self, points: Tensor) -> Tensor:
-        """As in scripts/extract_mesh.py: no ray samples the field outside the object's box, so that is empty."""
-        distance = self.model.field.forward_geonetwork(points)[:, 0].float()
-        if isinstance(self.model.collider, ObjectCollider):
-            distance = torch.maximum(distance, self.model.collider.signed_distance(points))
-        return distance
 
     def _collect(self) -> None:
         """Report the mesh in the works if it is done, and delete the one whose place it takes."""

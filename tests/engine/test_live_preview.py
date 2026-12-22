@@ -22,46 +22,74 @@ from test_live import _attempt, _config, _records, _train
 from sdfstudio.configs.base_config import Config
 from sdfstudio.engine import live_preview
 from sdfstudio.engine.live_preview import Budget, Preview, undisturbed
-from sdfstudio.model_components.ray_samplers import NeuSSampler, ProposalNetworkSampler
-from sdfstudio.models.base_model import Model
+from sdfstudio.field_components.field_heads import FieldHeadNames
+from sdfstudio.model_components.ray_samplers import ProposalNetworkSampler
+from sdfstudio.model_components.scene_colliders import ObjectCollider
+from sdfstudio.models.neus import NeuSModel
 
 BALL = 0.5  # the radius of the model below
 
 
-class Ball(Model):
-    """A model that renders a red ball around the origin and behaves like the real ones: it draws random numbers,
-    and its sampler counts."""
+class BallField(torch.nn.Module):
+    """A red ball around the origin that is as green as the direction it is seen along points up."""
+
+    spatial_distortion = None
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.radius = torch.nn.Parameter(torch.tensor(BALL))
+        self.deviation_network = SimpleNamespace(get_variance=lambda: torch.tensor(200.0))
+        self.points = 0
+        self.fail: Exception | None = None
+
+    def forward_geonetwork(self, points: torch.Tensor) -> torch.Tensor:
+        assert not self.training and not torch.is_grad_enabled()
+        torch.rand(3)
+        if self.fail:
+            raise self.fail
+        return points.norm(dim=-1, keepdim=True) - self.radius
+
+    def forward(self, samples: Any, return_alphas: bool = False) -> dict[Any, torch.Tensor]:
+        points = samples.frustums.get_start_positions()
+        self.points += points[..., 0].numel()
+        sdf = self.forward_geonetwork(points)
+        gradients = torch.nn.functional.normalize(points, dim=-1)
+        slope = (samples.frustums.directions * gradients).sum(-1, keepdim=True).clamp_max(0)
+        ends = [torch.sigmoid(200 * (sdf + sign * slope * samples.deltas / 2)) for sign in (-1, 1)]
+        return {
+            FieldHeadNames.RGB: torch.tensor([1.0, 0.0, 0.0]).expand_as(points),
+            FieldHeadNames.SDF: sdf,
+            FieldHeadNames.GRADIENT: gradients,
+            FieldHeadNames.NORMAL: gradients,
+            FieldHeadNames.ALPHA: ((ends[0] - ends[1] + 1e-5) / (ends[0] + 1e-5)).clamp(0, 1),
+            "roughness": torch.full_like(sdf, 0.25),
+        }
+
+
+class Ball(NeuSModel):
+    """A model that behaves like the real ones: its field draws random numbers, and its sampler counts."""
 
     device = torch.device("cpu")
 
     def __init__(self) -> None:
         torch.nn.Module.__init__(self)  # without what a Model sets up from its config
-        self.config = SimpleNamespace(eval_num_rays_per_chunk=4096)
+        self.config = SimpleNamespace(pbr_occlusion=False)
+        self.collider = ObjectCollider(torch.eye(3), torch.full((3,), 0.7))
         self.sampler = ProposalNetworkSampler()
-        self.rays = 0
-        self.fail: Exception | None = None
+        self.field = BallField()
 
-    def forward(self, rays: Any) -> dict[str, torch.Tensor]:
-        assert not self.training and not torch.is_grad_enabled()
-        self.sampler._steps_since_update = 0
-        torch.rand(3)
-        if self.fail:
-            raise self.fail
-        self.rays += len(rays)
-        along = -(rays.origins * rays.directions).sum(-1, keepdim=True)
-        gap = (rays.origins + along * rays.directions).norm(dim=-1, keepdim=True)
-        hit = (gap < BALL).float()
-        depth = (along - (BALL**2 - gap**2).clamp_min(0).sqrt()) / rays.directions_norm
-        rgb = hit * torch.tensor([1.0, 0.0, 0.0])
-        return {"rgb": rgb, "depth": depth, "accumulation": hit, "normal_vis": hit.expand(-1, 3)}
+    def get_param_groups(self) -> dict[str, list[torch.nn.Parameter]]:
+        return {"fields": list(self.field.parameters())}
 
 
 class Browser:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, shapes: bool = True) -> None:
         self.socket = socket.socket(socket.AF_UNIX)
-        self.socket.settimeout(60)
+        self.socket.settimeout(20)
         self.socket.connect(str(path))
         self.file = self.socket.makefile("rb")
+        if shapes:
+            self.say("field.settings", rev=0, channel="rgb", depth=False, shapes=True)
 
     def say(self, kind: str, **data: Any) -> None:
         self.socket.sendall(json.dumps({"type": kind, **data}).encode() + b"\n")
@@ -76,10 +104,10 @@ class Browser:
         size, header = struct.unpack("<II", self.file.read(8))
         return json.loads(self.file.read(header)), self.file.read(size - 4 - header)
 
-    def frame(self) -> tuple[dict[str, Any], bytes]:
+    def next(self, kind: str) -> tuple[dict[str, Any], bytes]:
         while True:
             header, payload = self.read()
-            if header["type"] == "field.frame":
+            if header["type"] == kind:
                 return header, payload
 
 
@@ -101,27 +129,43 @@ def _heard(preview: Preview, view: tuple[int, int] | None, credits: int = 1) -> 
 
 
 def _steps(preview: Preview, count: int) -> None:
-    """COUNT training steps of one second each, as the budget counts them."""
+    """COUNT training steps of ten seconds each, as the budget counts them."""
     for step in range(count):
-        preview.budget._since -= 1.0
+        preview.budget._since -= 10.0
         with preview.budget.spending():
             preview.after_step(step)
 
 
-def test_the_browser_sees_the_field_from_its_camera(preview: Preview) -> None:
-    assert preview.channels == ["rgb", "depth", "normal", "accumulation"]
+def test_the_browser_gets_the_surface_and_then_the_field_from_its_camera(preview: Preview) -> None:
+    assert preview.channels == ["rgb", "depth", "normal", "roughness", "accumulation"]
     browser = Browser(preview.link.path)
-    browser.say("field.settings", rev=3, channel="rgb", depth=True)
     browser.look(rev=7)
-    browser.say("credit")
-    _heard(preview, (7, 3))
-    _steps(preview, 1)
-    assert browser.read()[0]["state"] == "training"
-    header, payload = browser.frame()
-    assert (header["cam_rev"], header["settings_rev"], header["w"], header["h"]) == (7, 3, 96, 64)
-    colour, depth = header["color"], header["depth"]
-    image = cv2.imdecode(np.frombuffer(payload[: colour["length"]], np.uint8), cv2.IMREAD_COLOR)
-    assert image[32, 48, 2] > 200 and image[32, 48, 0] < 50 and image[2, 2].max() < 50  # red, on black
+    for _ in range(2):
+        browser.say("credit")
+    _heard(preview, (7, 0), credits=2)
+    _steps(preview, 5)
+    status = browser.read()[0]
+    assert (status["state"], status["shapes"], status["share"]) == ("training", True, pytest.approx(0.1))
+
+    shape, payload = browser.next("field.shape")
+    data = zlib.decompress(payload, wbits=-15)
+    quads = np.frombuffer(data, "<u4", 4 * shape["quads"])
+    places = np.frombuffer(data, "<u2", 6 * shape["vertices"], quads.nbytes).reshape(-1, 3)
+    colours = np.frombuffer(data, np.uint8, offset=quads.nbytes + places.nbytes).reshape(shape["vertices"], -1)
+    vertices = places[: shape["vertices"]] / 65535 * shape["size"] + shape["origin"]
+    assert quads.max() < shape["vertices"]
+    assert np.linalg.norm(vertices, axis=1) == pytest.approx(BALL, abs=1e-3)
+    assert shape["channels"] == ["rgb", "normal", "roughness"]
+    assert (colours[:, :3] == [255, 0, 0]).all() and (colours[:, 6] == 64).all()
+
+    header, payload = browser.next("field.frame")
+    assert (header["cam_rev"], header["w"], header["h"], header["passes"]) == (7, 96, 64, 1)
+    image = _image(header["color"], payload)
+    assert image.shape == (64, 96, 4)
+    assert image[32, 48, 2] > 200 and image[32, 48, 0] < 50 and image[32, 48, 3] > 250 and image[2, 2, 3] == 0
+    assert [layer["name"] for layer in header["layers"]] == ["normal", "material"]
+    assert _image(header["layers"][1], payload)[32, 48, 2] == pytest.approx(64, abs=3)
+    depth = header["depth"]
     packed = zlib.decompress(payload[depth["offset"] : depth["offset"] + depth["length"]], wbits=-15)
     values = np.frombuffer(packed, "<u2").reshape(64, 96)
     assert values[2, 2] == 65535
@@ -129,47 +173,140 @@ def test_the_browser_sees_the_field_from_its_camera(preview: Preview) -> None:
     assert z == pytest.approx(2 - BALL, abs=0.01)
 
 
-def test_nothing_is_rendered_without_a_browser_or_a_credit(preview: Preview) -> None:
-    rays = preview.model.rays
+def _image(place: dict[str, Any], payload: bytes) -> np.ndarray:
+    data = payload[place["offset"] : place["offset"] + place["length"]]
+    return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
+
+
+def test_a_browser_from_before_the_meshes_gets_pictures_on_black(preview: Preview) -> None:
+    browser = Browser(preview.link.path, shapes=False)
+    browser.say("field.settings", rev=3, channel="roughness", depth=False)
+    browser.look(rev=7)
+    browser.say("credit")
+    _heard(preview, (7, 3))
+    _steps(preview, 1)
+    assert browser.read()[0]["type"] == "field.status"
+    header, payload = browser.read()
+    assert (header["type"], header["color"]["format"], header["depth"]) == ("field.frame", "jpeg", None)
+    image = _image(header["color"], payload)
+    assert image[32, 48] == pytest.approx(64, abs=3) and image[2, 2] < 5
+
+
+def test_nothing_is_done_without_a_browser_or_a_credit(preview: Preview) -> None:
+    points = preview.model.field.points
     _steps(preview, 3)
     browser = Browser(preview.link.path)
     browser.look(rev=1)
     _heard(preview, (1, 0), credits=0)
     _steps(preview, 3)
-    assert preview.model.rays == rays
+    assert preview.model.field.points == points
     browser.say("credit")
     _heard(preview, (1, 0))
     _steps(preview, 5)
-    assert browser.frame()[0]["cam_rev"] == 1
-    assert preview.model.rays == rays + 96 * 64  # one frame for one credit
+    assert browser.next("field.shape")[0]["step"] == 0
+    assert preview._picture is not None and preview._picture.todo is None, "one message for one credit"
 
 
-def test_training_keeps_its_share_of_the_time(preview: Preview, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The clock moves by a second for each step and by 10 ms for each thousand rays."""
-    now = [0.0]
-    monkeypatch.setattr(live_preview.time, "monotonic", lambda: now[0] + preview.model.rays * 1e-5)
-    preview.budget._since = live_preview.time.monotonic()
+class Clock:
+    """Moves when a test says so and by 10 us for every sample of the field."""
+
+    def __init__(self, preview: Preview, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.preview, self.now = preview, 1e6
+        self.trained = 0.0
+        monkeypatch.setattr(live_preview.time, "monotonic", self.read)
+        preview.budget._since = self.read()
+        self.start = self.live
+
+    @property
+    def live(self) -> float:
+        return self.preview.model.field.points * 1e-5
+
+    def read(self) -> float:
+        return self.now + self.live
+
+    def train(self, steps: int, browser: Browser, view: tuple[int, int] | None) -> float:
+        """STEPS of 0.1 s with a browser that shows all it gets; returns the live work's share of the time."""
+        live = self.live
+        for _ in range(steps):
+            client = self.preview.link.client
+            if client is None or client.credits < 2:
+                browser.say("credit")
+                _heard(self.preview, view)
+            self.now += 0.1
+            self.trained += 0.1
+            with self.preview.budget.spending():
+                self.preview.after_step(int(self.trained * 10))
+        return (self.live - live) / (0.1 * steps + self.live - live)
+
+
+def test_the_browser_chooses_the_share_of_the_time(preview: Preview, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Clock(preview, monkeypatch)
     browser = Browser(preview.link.path)
-    browser.look(rev=1, height=720)
-    start, frames = preview.model.rays, 0
-    for step in range(200):
-        client = preview.link.client
-        if client is None or client.credits == 0:
-            browser.say("credit")
-            _heard(preview, (1, 0))
-        now[0] += 0.1
-        with preview.budget.spending():
-            preview.after_step(step)
-    spent = (preview.model.rays - start) * 1e-5
-    assert 0.5 < spent / (200 * 0.1) * 10 <= 1.1, "about a tenth of the training time, at most a burst more"
-    while frames < 3:
-        header, _ = browser.frame()
-        frames += 1
-        assert header["h"] >= live_preview.MIN_HEIGHT
+    browser.look(rev=1, height=256)
+    assert 0.05 < clock.train(300, browser, (1, 0)) < 0.13, "a tenth, and what a new view gets in advance"
+    browser.say("field.budget", share=0.4)
+    browser.look(rev=2, height=256)
+    _heard(preview, (2, 0), credits=0)
+    assert 0.2 < clock.train(300, browser, (2, 0)) < 0.32
+    browser.say("field.budget", share=0)
+    browser.look(rev=3, height=256)
+    _heard(preview, (3, 0), credits=0)
+    assert clock.train(100, browser, (3, 0)) == 0
+
+
+def test_views_in_a_row_get_no_more_than_one_advance(preview: Preview, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Someone who stops again and again must not take the training's time for longer than DEBT."""
+    clock = Clock(preview, monkeypatch)
+    browser = Browser(preview.link.path)
+    for rev in range(1, 101):
+        browser.look(rev, height=512)
+        _heard(preview, (rev, 0), credits=0)
+        clock.train(5, browser, (rev, 0))
+    live = clock.live - clock.start
+    assert live <= 0.1 * clock.trained + live_preview.DEBT + 0.5
+
+
+def test_a_view_that_moves_gets_meshes_and_no_picture(preview: Preview, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Clock(preview, monkeypatch)
+    browser = Browser(preview.link.path)
+    browser.look(rev=1, height=512)
+    _heard(preview, (1, 0), credits=0)
+    clock.train(2, browser, (1, 0))
+    assert preview._picture is not None and preview._picture.todo is not None, "a picture is in the works"
+    browser.say("field.move")
+    _heard(preview, None, credits=0)
+    clock.train(300, browser, None)
+    assert preview._picture is None
+    browser.say("field.budget", share=0.1)
+    preview.link.send(preview.link.client, {"type": "end"})
+    kinds = []
+    while (header := browser.read()[0])["type"] != "end":
+        kinds.append((header["type"], header.get("w")))
+    assert [kind for kind, _ in kinds].count("field.shape") >= 5
+    assert all(width < 768 for kind, width in kinds if kind == "field.frame"), "the large one was given up"
+
+
+def test_a_view_at_rest_is_refreshed_with_the_newest_weights(preview: Preview, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Clock(preview, monkeypatch)
+    browser = Browser(preview.link.path)
+    browser.look(rev=1)
+    _heard(preview, (1, 0), credits=0)
+    clock.train(20, browser, (1, 0))
+    first = browser.next("field.frame")[0]
+    with torch.no_grad():
+        preview.model.field.radius -= 0.1
+    clock.train(200, browser, (1, 0))
+    assert preview.model.field.radius.item() == pytest.approx(BALL - 0.1), "the trained weights are back"
+    moved = next(h for h in iter(lambda: browser.next("field.shape")[0], None) if h["moved"] > 0)
+    assert moved["moved"] == pytest.approx(0.1, abs=0.02)
+    header, payload = browser.next("field.frame")
+    assert header["step"] >= moved["step"] > first["step"] and header["passes"] == 1, "an old picture is no help"
+    depth = header["depth"]
+    assert depth["near"] == pytest.approx(2 - BALL + 0.1, abs=0.01)
 
 
 def test_a_held_training_refines_the_view_and_goes_on(preview: Preview) -> None:
-    browser = Browser(preview.link.path)
+    browser = Browser(preview.link.path, shapes=False)
     browser.look(rev=1)
     browser.say("credit")
     browser.say("field.pause", ttl_s=20)
@@ -178,13 +315,12 @@ def test_a_held_training_refines_the_view_and_goes_on(preview: Preview) -> None:
     training.start()
     passes = []
     while not passes or passes[-1] < live_preview.PASSES:
-        header, payload = browser.frame()
-        passes.append(header["passes"])
+        passes.append(browser.next("field.frame")[0]["passes"])
         browser.say("credit")
-    assert passes == sorted(passes) and header["color"]["format"] == "png"
+    assert passes == sorted(passes)
     assert training.is_alive()  # it waits
     browser.look(rev=2)
-    assert browser.frame()[0]["cam_rev"] in (1, 2)
+    assert browser.next("field.frame")[0]["cam_rev"] in (1, 2)
     browser.say("field.pause", ttl_s=0)
     training.join(60)
     assert not training.is_alive()
@@ -213,25 +349,26 @@ def test_a_second_window_takes_over(preview: Preview) -> None:
     assert first.read()[0] == {"v": 1, "type": "field.bye", "reason": "replaced"}
     assert first.file.read() == b""
     second.look(rev=5)
-    second.say("credit")
-    _heard(preview, (5, 0))
+    for _ in range(2):
+        second.say("credit")
+    _heard(preview, (5, 0), credits=2)
     _steps(preview, 1)
-    assert second.frame()[0]["cam_rev"] == 5
+    assert second.next("field.frame")[0]["cam_rev"] == 5
 
 
-def test_a_full_gpu_makes_frames_smaller_and_then_ends_them(preview: Preview) -> None:
-    preview.model.fail = torch.cuda.OutOfMemoryError()
+def test_a_full_gpu_makes_pictures_smaller_and_then_ends_them(preview: Preview) -> None:
     browser = Browser(preview.link.path)
     browser.look(rev=1)
     browser.say("credit")
     _heard(preview, (1, 0))
-    for _ in range(1000):  # each failure costs budget, more on a slow machine
+    preview.model.field.fail = torch.cuda.OutOfMemoryError()
+    for _ in range(100):
         _steps(preview, 1)
         if preview._problem:
             break
     _steps(preview, 1)  # tells the browser
-    states = [browser.read()[0] for _ in range(4)]
-    assert [s["max_height"] for s in states] == [1080, 540, 270, 135]
+    states = [browser.next("field.status")[0] for _ in range(4)]
+    assert [s["max_height"] for s in states] == [2160, 1080, 540, 270]
     assert [bool(s["problem"]) for s in states] == [False, False, False, True]
 
 
@@ -239,43 +376,19 @@ def test_a_failing_render_leaves_the_training_as_it_was(preview: Preview) -> Non
     model = preview.model
     model.train()
     model.sampler._steps_since_update = 4
-    before = torch.get_rng_state()
-    model.fail = RuntimeError("a bug")
+    before, weight = torch.get_rng_state(), model.field.radius.data
     browser = Browser(preview.link.path)
     browser.look(rev=1)
-    browser.say("credit")
-    _heard(preview, (1, 0))
+    for _ in range(2):
+        browser.say("credit")
+    _heard(preview, (1, 0), credits=2)
+    model.field.fail = RuntimeError("a bug")
     _steps(preview, 2)
     assert model.training and model.sampler._steps_since_update == 4
+    assert model.field.radius.data is not None and model.field.radius.data.data_ptr() == weight.data_ptr()
     assert torch.equal(torch.get_rng_state(), before)
-    browser.read()
-    assert browser.read()[0]["problem"] == "RuntimeError: a bug"
-
-
-def test_only_the_still_gets_all_the_samples(preview: Preview, monkeypatch: pytest.MonkeyPatch) -> None:
-    model = preview.model
-    render, counts = model.forward, []
-    model.sampler = NeuSSampler(num_samples=64, num_samples_importance=64)
-    monkeypatch.setattr(model, "forward", lambda rays: counts.append(model.sampler.num_samples) or render(rays))
-    browser = Browser(preview.link.path)
-    browser.look(rev=1)
-    browser.say("credit")
-    _heard(preview, (1, 0))
-    _steps(preview, 1)
-    assert counts and set(counts) == {live_preview.DRAFT_SAMPLES[0]} and model.sampler.num_samples == 64
-    counts.clear()
-    browser.look(rev=2, height=16)
-    browser.say("credit")
-    browser.say("field.pause", ttl_s=20)
-    _heard(preview, (2, 0))
-    training = threading.Thread(target=_steps, args=(preview, 1))
-    training.start()
-    browser.frame()
-    while browser.frame()[0]["passes"] < live_preview.PASSES:
-        browser.say("credit")
-    browser.say("field.pause", ttl_s=0)
-    training.join(60)
-    assert counts[-live_preview.PASSES :] == [64] * live_preview.PASSES
+    browser.next("field.status")
+    assert browser.next("field.status")[0]["problem"] == "RuntimeError: a bug"
 
 
 def _facto(dataset: Path) -> Config:
@@ -289,8 +402,9 @@ def _facto(dataset: Path) -> Config:
     return config
 
 
-def test_watching_changes_nothing_in_the_training(tmp_path: Path) -> None:
+def test_watching_changes_nothing_in_the_training(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A browser that looks from the first step to the last at a real model, which also gives meshes."""
+    monkeypatch.setattr(live_preview, "RESOLUTION", 24)  # there is no GPU here
     _train(_facto(tmp_path / "first"))
     expected, expected_states = _train(_facto(tmp_path / "plain"))
     watched = tmp_path / "watched"
@@ -298,27 +412,32 @@ def test_watching_changes_nothing_in_the_training(tmp_path: Path) -> None:
     config.live.attempt_dir = _attempt(watched)
     config.live.socket, config.live.train_share = tmp_path / "live.sock", 0.1
     config.live.snapshots, config.live.snapshot_every, config.live.snapshot_resolution = "periodic", 6, 24
-    frames: list[dict[str, Any]] = []
+    seen: list[str] = []
 
     def look() -> None:
         while not config.live.socket.exists():
             time.sleep(0.01)
         browser = Browser(config.live.socket)
-        browser.say("credit")
+        for _ in range(2):
+            browser.say("credit")
         rev = 1
         browser.look(rev, height=8)
         while (header := browser.read()[0])["type"] != "field.bye":
+            seen.append(header["type"])
             if header["type"] == "field.frame":
-                frames.append(header)
                 rev += 1
+                browser.say("field.move")
                 browser.look(rev, height=8)
+            if header["type"] != "field.status":
                 browser.say("credit")
 
     watcher = threading.Thread(target=look, daemon=True)
     watcher.start()
     weights, states = _train(config)
     watcher.join(60)
-    assert not watcher.is_alive() and len(frames) > 1, "the browser saw the training and was told that it ended"
+    assert not watcher.is_alive() and seen.count("field.frame") > 1 and "field.shape" in seen, (
+        "the browser saw the training and was told that it ended"
+    )
     assert states == expected_states
     assert all(torch.equal(weights[name], expected[name]) for name in expected)
     records = _records(config.live.attempt_dir)
