@@ -676,7 +676,8 @@ then runs as usual, and nothing holds the surface to the hull, so concavities ca
 - ``hull-mask-tolerance``: a point leaves the hull when more than this share of the photos, and at least two photos,
   show it outside the mask. A photo whose mask runs into the image border has no say about points outside its frame.
 - ``hull-hold-steps N``: in the first ``N`` steps the photos train only the colour and the background, while a loss
-  holds the SDF to the hull. Not measured yet.
+  holds the SDF to the hull. Not recommended: in its one test (``tarian``, 8 photos, ``N`` = 2000) the figure was
+  lost within 2000 steps after the phase.
 
 Why: from the sphere, the first steps have to find the object's rough shape. With few photos that can fail: the
 sharpness falls instead of rising and the object stays fog, or a part of it never appears. SDFleap
@@ -686,6 +687,13 @@ same reason; the hull needs only the masks.
 Measured without training: on ``tarian`` and ``warrior-horseback`` at 80, 16 and 8 photos, over 99.9% of the true
 surface lies inside the hull or within half a grid cell of it, also with one wrong mask among 8 or 16 photos and four
 among 80. The true surface lies 0.5 to 1.5 mm under the hull (median).
+
+Measured on ``neus-grid`` with 12 to 16 photos, where the sphere can fail: on ``tarian`` at 16 photos the sphere ended
+in fog in three of five runs after 2000 steps, the hull in none of three, but one of those three lost the waist. One
+pair over 10k steps gave F@0.1 0.86 from the hull and 0.03 from the sphere; an older sphere run that found the figure
+had 0.64. On ``warrior-horseback`` at 16 photos the hull gave 0.86, two sphere runs 0.80 and 0.87. At 80 photos it
+brings nothing: 0.913 against 0.917, and no higher score earlier in the training. At 8 photos both figures are lost
+from either start.
 
 ## Foreground Ray Sampling
 
