@@ -78,28 +78,28 @@ class Budget:
     def __init__(self, train_share: float) -> None:
         self.left = 0.0
         self._live_share = 1.0 - train_share
-        self._since = time.monotonic()  # the end of the last live work
-
-    def after_step(self) -> None:
-        """Count the time since the last call or live work as training."""
-        now = time.monotonic()
-        self.left = min(BURST, self.left + self._live_share * (now - self._since))
-        self._since = now
+        self._since = time.monotonic()  # what came before is counted
 
     @contextmanager
     def spending(self) -> Iterator[None]:
-        if torch.cuda.is_initialized():  # what training still computes is not live work
-            torch.cuda.synchronize()
-        start = time.monotonic()
+        """Everything in here is live work, and the time since the last was training."""
+        now = time.monotonic()
+        self.left = min(BURST, self.left + self._live_share * (now - self._since))
+        self._since = now
         try:
             yield
         finally:
-            self._since = time.monotonic()
-            self.left -= self._since - start
+            self.settle()
 
-    def refund(self, left: float) -> None:
-        """Back to what was LEFT: training was held on purpose, which is not on the budget."""
-        self.left = left
+    def settle(self) -> None:
+        """Take what was spent until now from what is left."""
+        now = time.monotonic()
+        self.left -= now - self._since
+        self._since = now
+
+    def forgive(self) -> None:
+        """Do not count the time since the last call: training was held on purpose, which is not on the budget."""
+        self._since = time.monotonic()
 
 
 @dataclass(eq=False)
@@ -262,18 +262,19 @@ class Preview:
         height = 0 if held else self._height_in_budget(client)
         if self._problem is not None or not (held or height):
             return
-        left = self.budget.left
-        with self.budget.spending():
-            try:
-                with undisturbed(self.model):
-                    if held:
-                        self._hold(step)
-                    elif picture := self._render(client, height):
-                        self._send(client, step, picture, passes=1)
-            except Exception as error:  # a preview is not worth a training that ran for hours
-                self._suspend(f"{type(error).__name__}: {error}")
+        if torch.cuda.is_initialized():  # what training still computes does not count as rendering
+            torch.cuda.synchronize()
+        self.budget.settle()
+        try:
+            with undisturbed(self.model):
+                if held:
+                    self._hold(step)
+                elif picture := self._render(client, height):
+                    self._send(client, step, picture, passes=1)
+        except Exception as error:  # a preview is not worth a training that ran for hours
+            self._suspend(f"{type(error).__name__}: {error}")
         if held:
-            self.budget.refund(left)
+            self.budget.forgive()
 
     def close(self) -> None:
         self.link.close()

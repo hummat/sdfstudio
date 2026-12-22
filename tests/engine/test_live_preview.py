@@ -104,8 +104,8 @@ def _steps(preview: Preview, count: int) -> None:
     """COUNT training steps of one second each, as the budget counts them."""
     for step in range(count):
         preview.budget._since -= 1.0
-        preview.budget.after_step()
-        preview.after_step(step)
+        with preview.budget.spending():
+            preview.after_step(step)
 
 
 def test_the_browser_sees_the_field_from_its_camera(preview: Preview) -> None:
@@ -158,8 +158,8 @@ def test_training_keeps_its_share_of_the_time(preview: Preview, monkeypatch: pyt
             browser.say("credit")
             _heard(preview, (1, 0))
         now[0] += 0.1
-        preview.budget.after_step()
-        preview.after_step(step)
+        with preview.budget.spending():
+            preview.after_step(step)
     spent = (preview.model.rays - start) * 1e-5
     assert 0.5 < spent / (200 * 0.1) * 10 <= 1.1, "about a tenth of the training time, at most a burst more"
     while frames < 3:

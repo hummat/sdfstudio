@@ -69,8 +69,8 @@ class Snapshots:
                 self.due = step
         if self.due is not None and self.budget.left > 0:
             self.due = None
-            with self.budget.spending():
-                self._take(step)
+            self._take(step)
+            self.budget.settle()  # before a preview asks for what is left
 
     def close(self) -> None:
         """Wait for the mesh that is in the works."""

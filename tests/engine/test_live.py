@@ -5,8 +5,10 @@ from __future__ import annotations
 import copy
 import json
 import random
+import time
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -119,6 +121,27 @@ def test_values_that_are_not_finite_are_reported_as_missing(tmp_path: Path) -> N
     hook.close(step=5)
     scalars = [r["data"] for r in _records(attempt) if r["type"] == "scalars"]
     assert scalars == [{"step": 3, "values": {"loss": None}}, {"step": 5, "values": {"psnr": 20.0}}]
+
+
+def test_reports_count_as_live_work_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A preview that uses all it may gets less when the reports take time."""
+    now, live = [0.0], [0.0]
+
+    def work(seconds: float) -> None:
+        now[0] += seconds
+        live[0] += seconds
+
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    hook = LiveHook(LiveConfig(train_share=0.9), _attempt(tmp_path))
+    monkeypatch.setattr(hook.producer, "put", lambda *_: work(0.02))
+    look = SimpleNamespace(after_step=lambda _: work(0.2) if hook.budget.left > 0 else None)
+    monkeypatch.setattr(hook, "preview", look)
+    for step in range(500):
+        now[0] += 1.0
+        hook.write_scalar("loss", 1.0, step)
+        hook.after_step(step)
+        hook.after_checkpoint(tmp_path)
+    assert 45 < live[0] <= 50.3, "a tenth of the training time, at most a burst more"
 
 
 def test_a_training_outlives_its_reports(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

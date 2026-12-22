@@ -59,8 +59,8 @@ def _train(snapshots: Snapshots, steps: range, asked: bool = False) -> None:
     """STEPS of 100 seconds each, as the budget counts them, each long enough for the mesh in the works."""
     for step in steps:
         snapshots.budget._since -= 100.0
-        snapshots.budget.after_step()
-        snapshots.after_step(step, asked)
+        with snapshots.budget.spending():
+            snapshots.after_step(step, asked)
         if snapshots._work:
             snapshots._work[1].wait(60)
 
@@ -93,8 +93,8 @@ def test_a_snapshot_waits_for_the_budget_and_the_next_one_is_skipped(tmp_path: P
     points = []
     for step in range(5, 11):
         snapshots.budget._since = time.monotonic() - 25.0
-        snapshots.budget.after_step()
-        snapshots.after_step(step, asked=False)
+        with snapshots.budget.spending():
+            snapshots.after_step(step, asked=False)
         points.append(snapshots.model.points)
     assert reports.skipped == [(10, NO_TIME)]
     assert points[4] == 0 and points[5] == 0

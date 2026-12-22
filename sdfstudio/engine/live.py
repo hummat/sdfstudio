@@ -175,25 +175,28 @@ class LiveHook(writer.Writer):
     # ---- called by the trainer ----
 
     def after_step(self, step: int) -> None:
-        """Report what was logged up to STEP: scalars in intervals, images at once."""
-        for of_step, images in self._images.items():
-            self._encoder.submit(self._report_images, of_step, images)
-        self._images.clear()
-        if time.monotonic() - self._reported >= SCALAR_INTERVAL:
-            self._report_scalars(step)
-        self.budget.after_step()
-        if self.snapshots:
-            self.snapshots.after_step(step, asked=self.preview is not None and self.preview.asked_for_snapshot())
-        # A snapshot that waits comes first: the frames of a moving camera would use up the budget.
-        if self.preview and not (self.snapshots and self.snapshots.due is not None):
-            self.preview.after_step(step)
+        """Report what was logged up to STEP: scalars in intervals, images at once. Then use what is left of the
+        budget for snapshots and the preview."""
+        with self.budget.spending():
+            for of_step, images in self._images.items():
+                self._encoder.submit(self._report_images, of_step, images)
+            self._images.clear()
+            if time.monotonic() - self._reported >= SCALAR_INTERVAL:
+                self._report_scalars(step)
+            if self.snapshots:
+                asked = self.preview is not None and self.preview.asked_for_snapshot()
+                self.snapshots.after_step(step, asked)
+            # A snapshot that waits comes first: the frames of a moving camera would use up the budget.
+            if self.preview and not (self.snapshots and self.snapshots.due is not None):
+                self.preview.after_step(step)
 
     def after_checkpoint(self, directory: Path) -> None:
         """Report the checkpoints that DIRECTORY gained and lost."""
-        found = _checkpoints(directory)
-        for step in sorted(self._checkpoints ^ found):
-            self.producer.put("checkpoint", {"step": step, "present": step in found})
-        self._checkpoints = found
+        with self.budget.spending():
+            found = _checkpoints(directory)
+            for step in sorted(self._checkpoints ^ found):
+                self.producer.put("checkpoint", {"step": step, "present": step in found})
+            self._checkpoints = found
 
     def close(self, step: int) -> None:
         """Training ended with STEP."""
