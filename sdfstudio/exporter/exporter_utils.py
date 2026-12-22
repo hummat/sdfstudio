@@ -95,35 +95,52 @@ def get_mesh_from_pymeshlab_mesh(mesh: MeshLabMesh) -> Mesh:
     )
 
 
+def _decimate(ms, target_num_faces: int) -> None:
+    ms.meshing_decimation_quadric_edge_collapse(
+        targetfacenum=target_num_faces,
+        targetperc=0.0,
+        qualitythr=1.0,
+        preserveboundary=True,
+        boundaryweight=1.0,
+        preservenormal=True,
+        preservetopology=True,
+        optimalplacement=True,
+        planarquadric=True,
+        planarweight=1e-20,
+        qualityweight=False,
+        autoclean=True,
+        selected=False,
+    )
+
+
+def simplify(vertices: np.ndarray, faces: np.ndarray, target_num_faces: int) -> tuple[np.ndarray, np.ndarray]:
+    """Vertices and faces of the mesh after quadric edge collapse to about TARGET_NUM_FACES."""
+    pml = _require_pymeshlab()
+    ms = pml.MeshSet()
+    ms.add_mesh(pml.Mesh(vertices.astype(np.float64), faces.astype(np.int32)))
+    _decimate(ms, target_num_faces)
+    mesh = ms.current_mesh()
+    return mesh.vertex_matrix(), mesh.face_matrix()
+
+
 def get_mesh_from_filename(filename: str, target_num_faces: Union[int, float, None] = None) -> Mesh:
+    """Load a mesh; with TARGET_NUM_FACES, a share of its faces below 1, reduce it to that many when it has more."""
     pml = _require_pymeshlab()
     ms = pml.MeshSet()
     ms.load_new_mesh(filename)
-    if target_num_faces is not None:
-        target_perc = 0.0
-        if target_num_faces < 1:
-            target_perc = float(target_num_faces)
-            target_num_faces = int(len(ms.current_mesh().face_matrix()) * target_num_faces)
-        CONSOLE.print(f"Simplifying mesh with {len(ms.current_mesh().face_matrix())} faces... this may take a while.")
-        ms.meshing_decimation_quadric_edge_collapse(
-            targetfacenum=target_num_faces,
-            targetperc=target_perc,
-            # targetperc=target_percentage,
-            qualitythr=1.0,
-            preserveboundary=True,
-            boundaryweight=1.0,
-            preservenormal=True,
-            preservetopology=True,
-            optimalplacement=True,
-            planarquadric=True,
-            planarweight=1e-20,
-            qualityweight=False,
-            autoclean=True,
-            selected=False,
+    count = ms.current_mesh().face_number()
+    if target_num_faces is not None and target_num_faces < 1:
+        target_num_faces = int(count * target_num_faces)
+    if target_num_faces is None or count <= target_num_faces:
+        CONSOLE.print(f"[bold green]Keeping all {count} triangles")
+    else:
+        CONSOLE.print(f"Reducing the mesh from {count} triangles...")
+        _decimate(ms, int(target_num_faces))
+        kept = ms.current_mesh().face_number()
+        CONSOLE.print(
+            f"[bold yellow]Kept {kept} of {count} triangles ({kept / count:.0%}); --target-num-faces None keeps all"
         )
-        CONSOLE.print(f"[bold green]:white_check_mark: Simplified mesh to {len(ms.current_mesh().face_matrix())} faces")
-    mesh = ms.current_mesh()
-    return get_mesh_from_pymeshlab_mesh(mesh)
+    return get_mesh_from_pymeshlab_mesh(ms.current_mesh())
 
 
 def generate_point_cloud(

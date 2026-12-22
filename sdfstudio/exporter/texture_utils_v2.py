@@ -29,12 +29,12 @@ from typing import Literal, Optional
 import numpy as np
 import torch
 import trimesh  # type: ignore
-import xatlas  # type: ignore
 from rich.console import Console
 from torch import Tensor
 
 from sdfstudio.cameras.rays import RayBundle
 from sdfstudio.exporter.exporter_utils import Mesh
+from sdfstudio.exporter.uv_unwrap import unwrap
 from sdfstudio.pipelines.base_pipeline import Pipeline
 from sdfstudio.utils.rich_utils import get_progress
 
@@ -379,7 +379,7 @@ def unwrap_mesh_with_xatlas_v2(
     vertex_normals: Tensor,
     texture_size: int = 1024,
     use_gpu: bool = True,
-) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor]:
+) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor]:
     """Unwrap mesh using xatlas and rasterize to get per-pixel 3D positions/normals.
 
     Args:
@@ -390,8 +390,9 @@ def unwrap_mesh_with_xatlas_v2(
         use_gpu: Whether to use GPU rasterization (requires nvdiffrast)
 
     Returns:
-        texture_uvs: Per-face UV coordinates (F, 3, 2)
-        faces_uv_order: Per-face vertex indices aligned to UV corner order (F, 3)
+        uv_coords: UV coordinates per UV vertex; UV vertices are the mesh's, split at chart seams (V_uv, 2)
+        uv_faces: Faces indexing the UV vertices (F, 3)
+        vertex_of_uv: The mesh vertex each UV vertex comes from (V_uv,)
         origins: Per-pixel 3D positions (H, W, 3)
         normals: Per-pixel normals (H, W, 3)
         tangents: Per-pixel tangent vectors (H, W, 3)
@@ -406,7 +407,7 @@ def unwrap_mesh_with_xatlas_v2(
     faces_np = faces.cpu().numpy()
     normals_np = vertex_normals.cpu().numpy()
 
-    vmapping, indices, uvs = xatlas.parametrize(vertices_np, faces_np, normals_np)
+    vmapping, indices, uvs = unwrap(vertices_np, faces_np, normals_np, texture_size)
 
     # uvs: (num_new_verts, 2), indices: (F, 3) indexing into uvs
     uv_coords = torch.from_numpy(uvs.astype(np.float32)).to(device)
@@ -557,7 +558,7 @@ def unwrap_mesh_with_xatlas_v2(
 
     CONSOLE.print("[green]Rasterization complete")
 
-    return texture_uvs, faces_uv_order, origins, normals, tangents, tangent_sign, valid_mask
+    return uv_coords, uv_faces, vmapping_t, origins, normals, tangents, tangent_sign, valid_mask
 
 
 def query_nerf_textures(
@@ -673,7 +674,7 @@ def write_textured_mesh_fast(
     vertices: Tensor,
     faces: Tensor,
     vertex_normals: Tensor,
-    texture_uvs: Tensor,
+    uvs: Tensor,
     texture_image: np.ndarray,
     normal_image: Optional[np.ndarray],
     orm_image: Optional[np.ndarray],
@@ -685,10 +686,10 @@ def write_textured_mesh_fast(
     """Write textured mesh (OBJ+MTL + GLB).
 
     Args:
-        vertices: Mesh vertices (V, 3)
+        vertices: Mesh vertices, split at the UV seams (V, 3)
         faces: Mesh faces (F, 3)
         vertex_normals: Vertex normals (V, 3)
-        texture_uvs: Per-face UV coordinates (F, 3, 2)
+        uvs: UV coordinates per vertex (V, 2)
         texture_image: Texture image (H, W, 3) as numpy array [0, 1]
         normal_image: Optional tangent-space normal map image (H, W, 3) as numpy array [0, 1].
         orm_image: Optional ORM texture image (H, W, 3) as numpy array [0, 1].
@@ -713,29 +714,15 @@ def write_textured_mesh_fast(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Convert to numpy
     verts_np = vertices.cpu().numpy()
     faces_np = faces.cpu().numpy()
     normals_np = vertex_normals.cpu().numpy()
-    uvs_np = texture_uvs.cpu().numpy()  # (F, 3, 2)
-
-    # Trimesh wants per-face UVs as (F*3, 2) with corresponding face_indices
-    # Or we can use TextureVisuals with uv per vertex after de-duplicating
-
-    # For OBJ export with per-face UVs, we need to expand vertices
-    # Each face gets its own copy of vertices with unique UVs
-    num_faces = faces_np.shape[0]
-
-    # Expand: each face becomes 3 unique vertices
-    expanded_verts = verts_np[faces_np].reshape(-1, 3)  # (F*3, 3)
-    expanded_normals = normals_np[faces_np].reshape(-1, 3)  # (F*3, 3)
-    expanded_uvs = uvs_np.reshape(-1, 2)  # (F*3, 2)
-    expanded_faces = np.arange(num_faces * 3).reshape(-1, 3)  # (F, 3)
+    uvs_np = uvs.cpu().numpy().copy()
 
     if flip_v:
         # OBJ importers usually interpret V as increasing upward; when the texture
         # was generated in image space, we flip to keep sampling consistent.
-        expanded_uvs[:, 1] = 1.0 - expanded_uvs[:, 1]
+        uvs_np[:, 1] = 1.0 - uvs_np[:, 1]
 
     # Export OBJ + MTL ourselves.
     #
@@ -761,22 +748,14 @@ def write_textured_mesh_fast(
     mtl_lines.append("")
     mtl_path.write_text("\n".join(mtl_lines) + "\n")
 
-    lines: list[str] = []
-    lines.append(f"mtllib {mtl_path.name}")
-    lines.append(f"o {mesh_name}")
-    for v in expanded_verts:
-        lines.append(f"v {v[0]:.6f} {v[1]:.6f} {v[2]:.6f}")
-    for vt in expanded_uvs:
-        lines.append(f"vt {vt[0]:.6f} {vt[1]:.6f}")
-    for vn in expanded_normals:
-        lines.append(f"vn {vn[0]:.6f} {vn[1]:.6f} {vn[2]:.6f}")
-    lines.append("usemtl material_0")
-    for i in range(num_faces):
-        a = 3 * i + 1
-        b = 3 * i + 2
-        c = 3 * i + 3
-        lines.append(f"f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}")
-    obj_path.write_text("\n".join(lines) + "\n")
+    with obj_path.open("w") as f:
+        f.write(f"mtllib {mtl_path.name}\no {mesh_name}\n")
+        np.savetxt(f, verts_np, fmt="v %.6f %.6f %.6f")
+        np.savetxt(f, uvs_np, fmt="vt %.6f %.6f")
+        np.savetxt(f, normals_np, fmt="vn %.6f %.6f %.6f")
+        f.write("usemtl material_0\n")
+        # One index, counted from 1, serves v, vt and vn.
+        np.savetxt(f, np.repeat(faces_np + 1, 3, axis=1), fmt="f %d/%d/%d %d/%d/%d %d/%d/%d")
 
     # Also export GLB for convenience
     texture_uint8 = (np.clip(texture_image, 0, 1) * 255).astype(np.uint8)
@@ -829,13 +808,13 @@ def write_textured_mesh_fast(
             diffuse=[255, 255, 255, 255],
         )
     visuals = trimesh.visual.TextureVisuals(  # type: ignore
-        uv=expanded_uvs,
+        uv=uvs_np,
         material=material,
     )
     mesh_tm = trimesh.Trimesh(
-        vertices=expanded_verts,
-        faces=expanded_faces,
-        vertex_normals=expanded_normals,
+        vertices=verts_np,
+        faces=faces_np,
+        vertex_normals=normals_np,
         visual=visuals,
         process=False,  # Don't merge vertices
     )
@@ -868,7 +847,8 @@ def export_textured_mesh_v2(
         pad_px: Number of pixels to dilate charts outward to avoid seam bleeding
         camera_index: Camera index used for appearance embeddings, if the model uses them.
         normal_fd_step: Bake the normal map from central differences of the SDF over this fraction of the mesh's
-            bounding-box diagonal instead of its analytic gradient; None keeps the analytic gradient.
+            bounding-box diagonal instead of its analytic gradient; None keeps the analytic gradient. A mesh whose
+            triangles are finer than the step gets no normal map.
     """
     device = pipeline.device
     output_dir = Path(output_dir)
@@ -886,12 +866,14 @@ def export_textured_mesh_v2(
     CONSOLE.print(f"[bold]Texturing mesh: {len(vertices)} vertices, {len(faces)} faces")
 
     # Step 1: UV unwrap and rasterize
-    texture_uvs, faces_uv_order, origins, normals, tangents, tangent_sign, valid_mask = unwrap_mesh_with_xatlas_v2(
-        vertices,
-        faces,
-        vertex_normals,
-        texture_size=texture_size,
-        use_gpu=use_gpu_rasterization,
+    uv_coords, uv_faces, vertex_of_uv, origins, normals, tangents, tangent_sign, valid_mask = (
+        unwrap_mesh_with_xatlas_v2(
+            vertices,
+            faces,
+            vertex_normals,
+            texture_size=texture_size,
+            use_gpu=use_gpu_rasterization,
+        )
     )
     # Helpful debug signal: many unwraps have low coverage because the atlas is
     # sparse by design. This is not the same thing as rasterization "gaps".
@@ -899,9 +881,10 @@ def export_textured_mesh_v2(
     CONSOLE.print(f"UV atlas coverage: {coverage:.1f}%")
 
     # Step 2: Compute ray length from mesh scale
-    face_verts = vertices[faces_uv_order]
+    face_verts = vertices[vertex_of_uv[uv_faces]]
     edge_lengths = torch.norm(face_verts[:, 1] - face_verts[:, 0], dim=-1)
-    ray_length = 2.0 * edge_lengths.mean().item()
+    edge_length = edge_lengths.mean().item()
+    ray_length = 2.0 * edge_length
     CONSOLE.print(f"Ray length: {ray_length:.4f}")
     # A PBR colour head separates base colour from lighting; the camera-direction RGB bake would only feed the
     # rgb.png debug map, so skip its extra renders.
@@ -910,6 +893,12 @@ def export_textured_mesh_v2(
         num_cameras = 0
     if normal_fd_step is not None:
         normal_fd_step *= torch.linalg.norm(vertices.max(dim=0).values - vertices.min(dim=0).values).item()
+    # Differences over a step longer than the triangles are blurrier than the mesh's own normals, and a map of them
+    # would hide relief the mesh has.
+    normal_map = normal_fd_step is None or normal_fd_step < edge_length
+    if not normal_map:
+        CONSOLE.print("No normal map: the triangles are finer than its step, so the mesh carries the detail itself")
+        (output_dir / "normal.png").unlink(missing_ok=True)
 
     # Step 3: Query NeRF: RGB from the training cameras' directions, normals/PBR from one query along the normal
     camera_centres = pipeline.datamanager.train_dataset.cameras.camera_to_worlds[:, :3, 3]
@@ -988,6 +977,7 @@ def export_textured_mesh_v2(
         media.write_image(str(output_dir / "normal_object.png"), normal_img)
         saved_textures.append(output_dir / "normal_object.png")
 
+    if "normal" in textures and normal_map:
         # Tangent-space normal map for PBR workflows (glTF expects tangent-space normals).
         basis_valid = (normals_padded.norm(dim=-1, keepdim=True) > 1e-6) & (
             tangents_padded.norm(dim=-1, keepdim=True) > 1e-6
@@ -1000,7 +990,8 @@ def export_textured_mesh_v2(
         t = torch.nn.functional.normalize(t, dim=-1)
         s = torch.sign(tangent_sign_padded)
         s = torch.where(s == 0, torch.ones_like(s), s)
-        b = torch.cross(n, t, dim=-1) * s
+        # The bitangent of the UV frame follows rising v, which is down the image rows; glTF's green points up.
+        b = -torch.cross(n, t, dim=-1) * s
         b = torch.nn.functional.normalize(b, dim=-1)
 
         nw = torch.nn.functional.normalize(normal_world, dim=-1)
@@ -1037,10 +1028,10 @@ def export_textured_mesh_v2(
 
     # Write mesh (uses texture.png for the main material)
     write_textured_mesh_fast(
-        vertices,
-        faces_uv_order,
-        vertex_normals,
-        texture_uvs,
+        vertices[vertex_of_uv],
+        uv_faces,
+        vertex_normals[vertex_of_uv],
+        uv_coords,
         basecolor_img,
         normal_tangent_img,
         orm_img,
