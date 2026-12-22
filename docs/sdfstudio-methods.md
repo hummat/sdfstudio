@@ -692,7 +692,17 @@ million steps, a 10k run ends at a ``beta`` of 0.007. The UniSurf methods refuse
 Why: a learned ``beta`` can stall at a soft surface, and BakedSDF ([arXiv:2302.14859](https://arxiv.org/abs/2302.14859))
 schedules it instead.
 
-Not measured yet on the methods that learn ``beta`` by default.
+Leave it off for ``neus-grid``. We ran the schedule over the full 10k steps on two rendered figures with ground truth
+(one seed, F-score on the visible surface at 0.1 / 0.05 mm):
+
+| ``beta`` | tarian | warrior-horseback |
+| --- | --- | --- |
+| learned (default) | 0.889 / 0.824 | 0.917 / 0.814 |
+| annealed to 0.001 | 0.878 / 0.800 | 0.903 / 0.758 |
+| annealed to 0.0002 | no surface | no surface |
+
+With the default ``beta-anneal-end`` of 0.0002 both runs lost the object, and marching cubes returned an empty mesh. If
+you anneal a short run, set a larger end value.
 
 ## Traced Occlusion on NeuS
 
