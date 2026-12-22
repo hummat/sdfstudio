@@ -70,6 +70,37 @@ OUTPUTS = {
 }
 
 
+class Budget:
+    """Seconds that live work may take. They come in with the time that passes, training keeps TRAIN_SHARE of it;
+    work that takes longer than what is left has to be made up for before the next."""
+
+    def __init__(self, train_share: float) -> None:
+        self.left = 0.0
+        self._live_share = 1.0 - train_share
+        self._since = time.monotonic()  # the end of the last live work
+
+    def after_step(self) -> None:
+        """Count the time since the last call or live work as training."""
+        now = time.monotonic()
+        self.left = min(BURST, self.left + self._live_share * (now - self._since))
+        self._since = now
+
+    @contextmanager
+    def spending(self) -> Iterator[None]:
+        if torch.cuda.is_initialized():  # what training still computes is not live work
+            torch.cuda.synchronize()
+        start = time.monotonic()
+        try:
+            yield
+        finally:
+            self._since = time.monotonic()
+            self.left -= self._since - start
+
+    def refund(self, left: float) -> None:
+        """Back to what was LEFT: training was held on purpose, which is not on the budget."""
+        self.left = left
+
+
 @dataclass(eq=False)
 class Client:
     """A connected browser and what it asked for last."""
@@ -79,6 +110,7 @@ class Client:
     settings: dict[str, Any] = field(default_factory=lambda: {"rev": 0, "channel": "rgb", "depth": False})
     credits: int = 0
     hold_until: float = 0.0  # training waits until then
+    wants_snapshot: bool = False
 
     @property
     def view(self) -> tuple[int, int] | None:
@@ -163,6 +195,8 @@ def _obey(client: Client, command: dict[str, Any]) -> None:
         client.hold_until = time.monotonic() + command["ttl_s"]
     elif kind == "credit":
         client.credits = min(MAX_CREDITS, client.credits + 1)
+    elif kind == "field.snapshot":
+        client.wants_snapshot = True
 
 
 @contextmanager
@@ -183,18 +217,16 @@ def undisturbed(model: Model) -> Iterator[None]:
 
 
 class Preview:
-    """Answers the browser at the socket PATH with renders of MODEL. Training keeps TRAIN_SHARE of the time."""
+    """Answers the browser at the socket PATH with renders of MODEL that BUDGET allows."""
 
-    def __init__(self, path: Path, model: Model, train_share: float) -> None:
+    def __init__(self, path: Path, model: Model, budget: Budget) -> None:
         self.model = model
-        self.live_share = 1.0 - train_share
+        self.budget = budget
         with undisturbed(model):  # which outputs the model has depends on its options
             rays = _camera(_LOOK, 1, 1).to(model.device).generate_rays(0, keep_shape=True).flatten()
             outputs = model(rays)
         self.channels = [channel for channel, name in OUTPUTS.items() if name in outputs]
         self.link = Link(path)
-        self._budget = 0.0
-        self._last = time.monotonic()  # the end of the last live work
         self._rate: float | None = None  # rays per second
         self._chunk = model.config.eval_num_rays_per_chunk
         self._max_height = MAX_HEIGHT
@@ -205,31 +237,37 @@ class Preview:
 
     def after_step(self, step: int) -> None:
         """Render if someone looks and the budget allows it. Returns only when training may go on."""
-        now = time.monotonic()
-        self._budget = min(BURST, self._budget + self.live_share * (now - self._last))
         client = self.link.client
-        if client is not None:
-            self._tell(client, step, "training")
-            held = client.hold_until > now
-            height = 0 if held else self._height_in_budget(client)
-            if self._problem is None and (held or height):
-                if torch.cuda.is_initialized():  # what training still computes is not the preview's time
-                    torch.cuda.synchronize()
-                    now = time.monotonic()
-                try:
-                    with undisturbed(self.model):
-                        if held:
-                            self._hold(step)
-                        elif picture := self._render(client, height):
-                            self._send(client, step, picture, passes=1)
-                except Exception as error:  # a preview is not worth a training that ran for hours
-                    self._suspend(f"{type(error).__name__}: {error}")
-                if not held:
-                    self._budget -= time.monotonic() - now
-        self._last = time.monotonic()
+        if client is None:
+            return
+        self._tell(client, step, "training")
+        held = client.hold_until > time.monotonic()
+        height = 0 if held else self._height_in_budget(client)
+        if self._problem is not None or not (held or height):
+            return
+        left = self.budget.left
+        with self.budget.spending():
+            try:
+                with undisturbed(self.model):
+                    if held:
+                        self._hold(step)
+                    elif picture := self._render(client, height):
+                        self._send(client, step, picture, passes=1)
+            except Exception as error:  # a preview is not worth a training that ran for hours
+                self._suspend(f"{type(error).__name__}: {error}")
+        if held:
+            self.budget.refund(left)
 
     def close(self) -> None:
         self.link.close()
+
+    def asked_for_snapshot(self) -> bool:
+        """Whether the browser asked for a mesh since the last call."""
+        client = self.link.client
+        if client is None or not client.wants_snapshot:
+            return False
+        client.wants_snapshot = False
+        return True
 
     def _tell(self, client: Client, step: int, state: str) -> None:
         """Send the status if CLIENT has not seen it yet."""
@@ -257,17 +295,17 @@ class Preview:
     def _height_in_budget(self, client: Client) -> int:
         """The height of the frame that CLIENT gets now, 0 for none."""
         view = client.view
-        if view is None or client.credits == 0 or self._budget <= 0:
+        if view is None or client.credits == 0 or self.budget.left <= 0:
             return 0
         # A new view is shown as soon as it can be; the same one again only shows the weights change.
-        if self._shown == (client, view) and self._budget < BURST:
+        if self._shown == (client, view) and self.budget.left < BURST:
             return 0
-        height = self._height(client, self._budget)
+        height = self._height(client, self.budget.left)
         least = min(MIN_HEIGHT, self._height(client, None))
         if height >= least:
             return height
         # No budget pays for the smallest frame: show it now and then, and make up for it afterwards.
-        return least if self._budget == BURST else 0
+        return least if self.budget.left == BURST else 0
 
     def _hold(self, step: int) -> None:
         """While the browser holds training, show its view larger and larger, then with more and more passes."""
@@ -275,7 +313,7 @@ class Preview:
         seconds = QUICK
         while self._problem is None:
             client = self.link.client
-            if client is None or client.hold_until <= time.monotonic():
+            if client is None or client.hold_until <= time.monotonic() or client.wants_snapshot:
                 return
             self._tell(client, step, "paused")
             asked, credits = client.view, client.credits

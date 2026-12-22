@@ -179,7 +179,14 @@ class LiveConfig(PrintableConfig):
     socket: Optional[Path] = None
     """Unix socket to make for live previews of the field. If None, there are none."""
     train_share: float = 0.9
-    """Share of the time that training keeps while someone watches the preview."""
+    """Share of the time that training keeps while someone watches the preview or snapshots are taken."""
+    snapshots: Literal["off", "on-demand", "periodic"] = "off"
+    """Coarse meshes of an SDF model while it trains: when the browser asks for one, or every `snapshot_every` steps
+    as well."""
+    snapshot_every: int = 1000
+    """Steps between two periodic snapshots."""
+    snapshot_resolution: int = 160
+    """SDF values along the longest side of the box that a snapshot covers."""
 
 
 from sdfstudio.engine.optimizers import OptimizerConfig

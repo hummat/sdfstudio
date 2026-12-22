@@ -40,7 +40,9 @@ from PIL import Image
 from rich.console import Console
 from torch import Tensor
 
-from sdfstudio.engine.live_preview import Preview
+from sdfstudio.engine.live_preview import Budget, Preview
+from sdfstudio.engine.live_snapshots import Snapshots
+from sdfstudio.models.base_surface_model import SurfaceModel
 from sdfstudio.utils import writer
 
 if TYPE_CHECKING:
@@ -92,7 +94,9 @@ class LiveHook(writer.Writer):
     def __init__(self, config: LiveConfig, attempt: Path) -> None:
         self.config = config
         self.producer = Producer(attempt)
+        self.budget = Budget(config.train_share)
         self.preview: Preview | None = None
+        self.snapshots: Snapshots | None = None
         self._steps = 0
         self._scalars: dict[str, tuple[int, Any]] = {}
         self._reported = 0.0
@@ -115,22 +119,43 @@ class LiveHook(writer.Writer):
             CONSOLE.print("[bold yellow]No live preview: it works with one GPU only")
         elif self.config.socket is not None:
             try:
-                self.preview = Preview(self.config.socket, trainer.pipeline.model, self.config.train_share)
+                self.preview = Preview(self.config.socket, trainer.pipeline.model, self.budget)
             except OSError as error:
                 CONSOLE.print(f"[bold yellow]No live preview: {error}")
+        if self.config.snapshots != "off":
+            self._start_snapshots(trainer)
         offer = {
             "run": run,
             "start_step": trainer._start_step,
             "steps": self._steps,
-            "train_share": self.config.train_share if self.preview else 1.0,
+            "train_share": self.config.train_share if self.preview or self.snapshots else 1.0,
             "channels": self.preview.channels if self.preview else [],
-            "snapshots": "off",
-            "snapshot_every": 0,
+            "snapshots": self.config.snapshots if self.snapshots else "off",
+            "snapshot_every": self.config.snapshot_every if self.snapshots else 0,
         }
         if "transform" in metadata:
             offer["transform"] = metadata["transform"][:3].tolist()
             offer["scale_factor"] = float(metadata["scale_factor"])
         self.producer.put("train.config", offer)
+
+    def _start_snapshots(self, trainer: Trainer) -> None:
+        model = trainer.pipeline.model
+        if trainer.world_size > 1 or not isinstance(model, SurfaceModel):
+            CONSOLE.print("[bold yellow]No mesh snapshots: they need an SDF model and one GPU")
+            return
+
+        def made(step: int, place: int, path: Path) -> None:
+            meta = {"stage": "train", "step": step}
+            files = [self.producer.relative(path)]
+            offer = {"role": "mesh_snapshot", "files": files, "key": f"snapshot/{place}", "meta": meta}
+            self.producer.put("artifact", offer)
+
+        def skipped(step: int, reason: str) -> None:
+            self.producer.put("snapshot.skipped", {"step": step, "reason": reason})
+
+        folder = self.producer.attempt / "artifacts" / "snapshots"
+        every = self.config.snapshot_every if self.config.snapshots == "periodic" else 0
+        self.snapshots = Snapshots(model, folder, self.budget, every, self.config.snapshot_resolution, made, skipped)
 
     # ---- the event writer ----
 
@@ -156,7 +181,11 @@ class LiveHook(writer.Writer):
         self._images.clear()
         if time.monotonic() - self._reported >= SCALAR_INTERVAL:
             self._report_scalars(step)
-        if self.preview:
+        self.budget.after_step()
+        if self.snapshots:
+            self.snapshots.after_step(step, asked=self.preview is not None and self.preview.asked_for_snapshot())
+        # A snapshot that waits comes first: the frames of a moving camera would use up the budget.
+        if self.preview and not (self.snapshots and self.snapshots.due is not None):
             self.preview.after_step(step)
 
     def after_checkpoint(self, directory: Path) -> None:
@@ -170,6 +199,8 @@ class LiveHook(writer.Writer):
         """Training ended with STEP."""
         if self.preview:
             self.preview.close()
+        if self.snapshots:
+            self.snapshots.close()
         self._report_scalars(step)
         self._encoder.shutdown()
 

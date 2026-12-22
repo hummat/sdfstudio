@@ -21,7 +21,7 @@ from test_live import _attempt, _config, _records, _train
 
 from sdfstudio.configs.base_config import Config
 from sdfstudio.engine import live_preview
-from sdfstudio.engine.live_preview import Preview, undisturbed
+from sdfstudio.engine.live_preview import Budget, Preview, undisturbed
 from sdfstudio.model_components.ray_samplers import ProposalNetworkSampler
 from sdfstudio.models.base_model import Model
 
@@ -85,7 +85,7 @@ class Browser:
 
 @pytest.fixture
 def preview(tmp_path: Path) -> Iterator[Preview]:
-    preview = Preview(tmp_path / "live.sock", Ball(), train_share=0.9)
+    preview = Preview(tmp_path / "live.sock", Ball(), Budget(train_share=0.9))
     yield preview
     preview.close()
 
@@ -103,7 +103,8 @@ def _heard(preview: Preview, view: tuple[int, int] | None, credits: int = 1) -> 
 def _steps(preview: Preview, count: int) -> None:
     """COUNT training steps of one second each, as the budget counts them."""
     for step in range(count):
-        preview._last -= 1.0
+        preview.budget._since -= 1.0
+        preview.budget.after_step()
         preview.after_step(step)
 
 
@@ -147,7 +148,7 @@ def test_training_keeps_its_share_of_the_time(preview: Preview, monkeypatch: pyt
     """The clock moves by a second for each step and by 10 ms for each thousand rays."""
     now = [0.0]
     monkeypatch.setattr(live_preview.time, "monotonic", lambda: now[0] + preview.model.rays * 1e-5)
-    preview._last = live_preview.time.monotonic()
+    preview.budget._since = live_preview.time.monotonic()
     browser = Browser(preview.link.path)
     browser.look(rev=1, height=720)
     start, frames = preview.model.rays, 0
@@ -157,6 +158,7 @@ def test_training_keeps_its_share_of_the_time(preview: Preview, monkeypatch: pyt
             browser.say("credit")
             _heard(preview, (1, 0))
         now[0] += 0.1
+        preview.budget.after_step()
         preview.after_step(step)
     spent = (preview.model.rays - start) * 1e-5
     assert 0.5 < spent / (200 * 0.1) * 10 <= 1.1, "about a tenth of the training time, at most a burst more"
@@ -258,13 +260,14 @@ def _facto(dataset: Path) -> Config:
 
 
 def test_watching_changes_nothing_in_the_training(tmp_path: Path) -> None:
-    """A browser that looks from the first step to the last, at a real model."""
+    """A browser that looks from the first step to the last at a real model, which also gives meshes."""
     _train(_facto(tmp_path / "first"))
     expected, expected_states = _train(_facto(tmp_path / "plain"))
     watched = tmp_path / "watched"
     config = _facto(watched)
     config.live.attempt_dir = _attempt(watched)
     config.live.socket, config.live.train_share = tmp_path / "live.sock", 0.1
+    config.live.snapshots, config.live.snapshot_every, config.live.snapshot_resolution = "periodic", 6, 24
     frames: list[dict[str, Any]] = []
 
     def look() -> None:
@@ -288,7 +291,9 @@ def test_watching_changes_nothing_in_the_training(tmp_path: Path) -> None:
     assert not watcher.is_alive() and len(frames) > 5, "the browser saw the training and was told that it ended"
     assert states == expected_states
     assert all(torch.equal(weights[name], expected[name]) for name in expected)
-    offer = _records(config.live.attempt_dir)[0]["data"]
+    records = _records(config.live.attempt_dir)
+    assert any(r["type"] == "artifact" and r["data"]["role"] == "mesh_snapshot" for r in records)
+    offer = records[0]["data"]
     assert "rgb" in offer["channels"] and offer["train_share"] == 0.1
 
 
