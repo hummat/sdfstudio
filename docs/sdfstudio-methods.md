@@ -688,12 +688,13 @@ Measured without training: on ``tarian`` and ``warrior-horseback`` at 80, 16 and
 surface lies inside the hull or within half a grid cell of it, also with one wrong mask among 8 or 16 photos and four
 among 80. The true surface lies 0.5 to 1.5 mm under the hull (median).
 
-Measured on ``neus-grid`` with 12 to 16 photos, where the sphere can fail: on ``tarian`` at 16 photos the sphere ended
-in fog in three of five runs after 2000 steps, the hull in none of three, but one of those three lost the waist. One
-pair over 10k steps gave F@0.1 0.86 from the hull and 0.03 from the sphere; an older sphere run that found the figure
-had 0.64. On ``warrior-horseback`` at 16 photos the hull gave 0.86, two sphere runs 0.80 and 0.87. At 80 photos it
-brings nothing: 0.913 against 0.917, and no higher score earlier in the training. At 8 photos both figures are lost
-from either start.
+Measured on ``neus-grid`` at 16 photos, where the sphere can fail: after 2000 steps ``tarian`` was lost (F@0.1 below
+0.3) in 8 of 13 runs from the sphere and in none of 7 from the hull, though one of the 7 lacked the waist. One pair over
+10k steps gave F@0.1 0.86 from the hull and 0.03 from the sphere; an older sphere run that found the figure had 0.64.
+On ``warrior-horseback`` the gain is not certain: after 2000 steps 0.58 and 0.48 from the hull against 0.42 and 0.52
+from the sphere, where the 0.48 lacks the rider's upper body, and after 10k steps 0.86 against 0.80 and 0.87. At 80
+photos it brings nothing: 0.913 against 0.917, and no higher score earlier in the training. At 8 photos both figures
+are lost from either start.
 
 ## Foreground Ray Sampling
 
