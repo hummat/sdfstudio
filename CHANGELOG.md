@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.13.0](https://github.com/hummat/sdfstudio/compare/v0.12.0..v0.13.0) - 2026-12-23
+
+This release starts NeuS from the visual hull of the masks, textures meshes with millions of triangles, and lets
+mini-mesh's viewer watch a training run. Configs saved by 0.12 load unchanged.
+
+### Added
+
+- `--pipeline.model.hull-init`: NeuS starts from the visual hull of the masks instead of a sphere.
+- Points on the object from dense RoMa v2 matches (`scripts/datasets/dense_points.py`), and a sparse point SDF loss with
+  a decay on nerfstudio data.
+- Beta annealing on every NeuS and VolSDF method.
+- Focus centering in the `sdfstudio-data` parser.
+- A live hook for mini-mesh's viewer: scalars, checkpoints, evaluation images, the field from the browser's camera, and
+  coarse meshes of the surface, within a time budget.
+- A warning when the surface is still fog at step 2000, or weak, that names what helps.
+- The exporter textures meshes with millions of triangles.
+
+### Fixed
+
+- Meshes with fine triangles keep their colours; they came out too dark.
+- Normal maps that would be blurrier than the mesh are left out.
+- The background model stays opaque behind the object box.
+- `dense_points.py` sets the matmul precision RoMa requires.
+
 ## [0.12.0](https://github.com/hummat/sdfstudio/compare/v0.11.3..v0.12.0) - 2026-12-21
 
 This release replaces the fork's per-idea training flags with one choice per concern and deletes the options that
