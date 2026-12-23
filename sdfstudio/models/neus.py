@@ -53,12 +53,16 @@ from sdfstudio.models.base_surface_model import CONSOLE, SurfaceModel, SurfaceMo
 
 HULL_HOLD_LOSS_MULT = 0.1
 """Weight of the relative SDF error that holds the SDF to the hull during `hull_hold_steps`."""
-SHARPNESS_CHECK = (2000, 100.0)
-"""Step at which an object's surface should be sharper than this `s_val`. Of 382 neus-grid and neus-facto runs on
-objects, those that ended as fog were below 90 here, and nearly all good ones above 150."""
+SHARPNESS_STEP = 2000
+"""Step at which the sharpness (`s_val`) of an object's surface tells whether the run works."""
+FOG = 100.0
+"""Below this the surface never forms: of 382 neus-grid and neus-facto runs, those that ended as fog were below 90."""
+WEAK = 200.0
+"""neus-grid only: on five DTU scans, 6 failed runs were between 139 and 177 and all 18 good ones above 300."""
 SOFT_SURFACE = (
-    "Usual causes are wrong camera poses or masks, too few photos, and dark glossy surfaces. For the last two, "
-    "`--pipeline.model.hull-init True` or `--pipeline.model.sdf-field.appearance radiance` can help."
+    "Usual causes are wrong camera poses or masks, too few photos, and dark or shiny surfaces. For shiny ones, "
+    "monocular normal priors help most (scripts/datasets/mono_priors.py), for few photos "
+    "`--pipeline.model.hull-init True`."
 )
 
 
@@ -263,20 +267,25 @@ class NeuSModel(SurfaceModel):
             )
 
         if self.config.sdf_field.use_grid_feature and 0 < self.config.anneal_end <= 5000:  # the recipes measured
-            check_step, least = SHARPNESS_CHECK
+            weak = WEAK if type(self) is NeuSModel else FOG  # neus-facto's good runs reach down to 100
 
             def warn_if_soft(step: int) -> None:
                 s_val = self.field.deviation_network.get_variance().item()
-                if s_val < least:
+                if s_val < weak:
+                    outlook = (
+                        "still a soft fog, so the mesh will probably be unusable"
+                        if s_val < FOG
+                        else "softer than usual, so parts of the mesh may come out torn or dented"
+                    )
                     CONSOLE.log(
-                        f"[bold yellow]WARNING: the surface is still a soft fog at step {step} (s_val {s_val:.0f}, "
-                        f"usually above {least:.0f}), so the mesh will probably be unusable. {SOFT_SURFACE}"
+                        f"[bold yellow]WARNING: at step {step} the surface is {outlook} (s_val {s_val:.0f}, "
+                        f"usually above {weak:.0f}). {SOFT_SURFACE}"
                     )
 
             callbacks.append(
                 TrainingCallback(
                     where_to_run=[TrainingCallbackLocation.AFTER_TRAIN_ITERATION],
-                    iters=(check_step,),
+                    iters=(SHARPNESS_STEP,),
                     func=warn_if_soft,
                 )
             )
