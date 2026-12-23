@@ -23,6 +23,8 @@ Path B: Render-and-reproject using synthetic NeRF views
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -35,6 +37,12 @@ from torch import Tensor
 from sdfstudio.cameras.rays import RayBundle
 from sdfstudio.exporter.exporter_utils import Mesh
 from sdfstudio.exporter.uv_unwrap import unwrap
+from sdfstudio.model_components.ray_samplers import (
+    NeuSSampler,
+    ProposalNetworkSampler,
+    Sampler,
+    UniformSampler,
+)
 from sdfstudio.pipelines.base_pipeline import Pipeline
 from sdfstudio.utils.rich_utils import get_progress
 
@@ -561,6 +569,61 @@ def unwrap_mesh_with_xatlas_v2(
     return uv_coords, uv_faces, vmapping_t, origins, normals, tangents, tangent_sign, valid_mask
 
 
+BAKE_SAMPLES = 32
+"""Samples on each of the bake's rays. On a real scan at 5,000 steps, the softest surfaces the bake meets, maps from
+32 samples differ from the camera rays' sampling by 0.3 to 0.7 of 255 on average; 16 samples differ by up to 1.6."""
+
+
+class _EvenSampler(Sampler):
+    """Stands in for a surface model's ray sampler during the bake: evenly spaced samples, without the SDF or
+    proposal network passes that look for the surface."""
+
+    def __init__(self, proposal: bool) -> None:
+        super().__init__(num_samples=BAKE_SAMPLES)
+        self.uniform = UniformSampler(train_stratified=False)
+        self.proposal = proposal
+
+    def generate_ray_samples(self, ray_bundle: Optional[RayBundle] = None, **_):
+        samples = self.uniform(ray_bundle, num_samples=self.num_samples)
+        # a proposal sampler also returns its networks' weights and samples, of which there are none here
+        return (samples, [], []) if self.proposal else samples
+
+
+@contextmanager
+def _short_ray_sampling(model) -> Iterator[None]:
+    """Sample the bake's rays evenly in the NeuS and proposal-network models; other models keep their sampler.
+
+    A camera ray has to find the surface somewhere in the scene. A bake ray is a short segment across it, so
+    BAKE_SAMPLES even samples resolve it. The chunk grows by the samples saved, which keeps the memory a chunk
+    takes. The collider is off meanwhile: the rays bring their own ends, which a sphere collider would replace.
+    """
+    # neus-facto is a NeuS model too and keeps the NeuS sampler unused, so its proposal sampler comes first
+    if isinstance(getattr(model, "proposal_sampler", None), ProposalNetworkSampler):
+        name, camera_samples = "proposal_sampler", model.config.num_neus_samples_per_ray
+    elif isinstance(getattr(model, "sampler", None), NeuSSampler):
+        name, camera_samples = "sampler", model.config.num_samples + model.config.num_samples_importance
+    else:
+        yield
+        return
+    sampler, collider, chunk = getattr(model, name), model.collider, model.config.eval_num_rays_per_chunk
+    background = model.config.background_model
+    # neus-facto mixes its background field into the samples outside the unit sphere. The bake's rays lie at the
+    # surface inside it, so there that pass would take half the time and change nothing. (With the background
+    # behind the object's box, neus-facto renders it apart, and the colour needs it.)
+    if getattr(model, "background_past_box", None) is False:
+        model.config.background_model = "none"
+    setattr(model, name, _EvenSampler(proposal=name == "proposal_sampler"))
+    model.collider = None
+    model.config.eval_num_rays_per_chunk = chunk * max(1, camera_samples // BAKE_SAMPLES)
+    try:
+        yield
+    finally:
+        setattr(model, name, sampler)
+        model.collider = collider
+        model.config.eval_num_rays_per_chunk = chunk
+        model.config.background_model = background
+
+
 def query_nerf_textures(
     pipeline: Pipeline,
     origins: Tensor,
@@ -630,7 +693,7 @@ def query_nerf_textures(
         )
         return pipeline.model.get_outputs_for_camera_ray_bundle(ray_bundle, progress=True, keys=keys)
 
-    with torch.no_grad():
+    with torch.no_grad(), _short_ray_sampling(pipeline.model):
         CONSOLE.print(f"Querying NeRF along the normal: {N} valid texels")
         outputs = render(-flat_surface_normals, ("rgb", *material_keys))
         rgb = outputs["rgb"].reshape(N, 3).to(device)
