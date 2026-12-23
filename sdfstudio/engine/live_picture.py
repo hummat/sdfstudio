@@ -34,7 +34,7 @@ from sdfstudio.models.neus import NeuSModel
 
 GLANCES = 48  # looks at the grid along every ray, to leave out the ones that miss the object
 MARCHES = 256  # looks along those that may meet it: less than a cell apart, for a sword is no thicker than two
-STEEPEST = 4.0  # opacity at the grid's surface rises no faster than this per cell
+STEEPEST = 8.0  # opacity at the grid's surface rises no faster than this per cell
 TAIL = 1e-3  # share of the opacity along a ray that is left out at either end
 FAINT = 1 / 512  # opacity in the grid below which a ray misses the object
 
@@ -73,7 +73,7 @@ def aim(model: SurfaceModel, grid: Grid, rays: RayBundle, samples: int) -> tuple
     steps = torch.linspace(0, 1, MARCHES + 1, device=near.device)
     edges = near + (far - near) * steps  # [N, MARCHES + 1]
     sdf = grid.at(rays.origins[:, None] + rays.directions[:, None] * edges[..., None])
-    # The grid knows the surface to about a cell: spread the samples at least that far.
+    # The grid knows the surface to a part of a cell: spread the samples at least that far.
     seen = torch.sigmoid(sdf * sharpness(model).clamp_max(STEEPEST / grid.spacing))
     alpha = ((seen[:, :-1] - seen[:, 1:]) / seen[:, :-1].clamp_min(1e-6)).clamp(0, 1)
     through = torch.cumprod(1 - alpha, dim=-1)
