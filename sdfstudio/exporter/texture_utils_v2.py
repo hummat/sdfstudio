@@ -848,7 +848,7 @@ def export_textured_mesh_v2(
         camera_index: Camera index used for appearance embeddings, if the model uses them.
         normal_fd_step: Bake the normal map from central differences of the SDF over this fraction of the mesh's
             bounding-box diagonal instead of its analytic gradient; None keeps the analytic gradient. A mesh whose
-            triangles are finer than the step gets no normal map.
+            edges are on average shorter than two steps gets no normal map.
     """
     device = pipeline.device
     output_dir = Path(output_dir)
@@ -893,9 +893,9 @@ def export_textured_mesh_v2(
         num_cameras = 0
     if normal_fd_step is not None:
         normal_fd_step *= torch.linalg.norm(vertices.max(dim=0).values - vertices.min(dim=0).values).item()
-    # Differences over a step longer than the triangles are blurrier than the mesh's own normals, and a map of them
-    # would hide relief the mesh has.
-    normal_map = normal_fd_step is None or normal_fd_step < edge_length
+    # Central differences span two steps. Where that is longer than an edge, they are blurrier than the mesh's own
+    # normals, and a map of them would hide relief the mesh has.
+    normal_map = normal_fd_step is None or 2 * normal_fd_step < edge_length
     if not normal_map:
         CONSOLE.print("No normal map: the triangles are finer than its step, so the mesh carries the detail itself")
         (output_dir / "normal.png").unlink(missing_ok=True)

@@ -30,10 +30,33 @@ class TiltedModel(nn.Module):
         return {"rgb": torch.full((1, count, 3), 0.5), "normal": TILT.expand(1, count, 3)}
 
 
-class ModelOnlyPipeline(Pipeline):
+class RippledModel(TiltedModel):
+    """Grey, with the normals of the height field sin(4 pi x) / 8 pi as central differences give them."""
+
     def __init__(self) -> None:
+        super().__init__()
+        self.step = 0.0
+        self.field = SimpleNamespace(
+            config=SimpleNamespace(use_numerical_gradients=False),
+            numerical_gradients_delta=0.0,
+            set_numerical_gradients_delta=lambda delta: setattr(self, "step", delta),
+        )
+
+    @staticmethod
+    def normals(x: torch.Tensor, step: float = 0.0) -> torch.Tensor:
+        slope = 0.5 * torch.cos(4 * torch.pi * x) * np.sinc(4 * step)
+        return nn.functional.normalize(torch.stack([-slope, torch.zeros_like(x), torch.ones_like(x)], -1), dim=-1)
+
+    def get_outputs_for_camera_ray_bundle(self, ray_bundle, progress=False, keys=None):
+        start, along = ray_bundle.origins[0], ray_bundle.directions[0]
+        x = start[:, 0] - start[:, 2] / along[:, 2] * along[:, 0]  # where the ray meets the plane of the mesh
+        return {"rgb": torch.full((1, len(x), 3), 0.5), "normal": self.normals(x, self.step)[None]}
+
+
+class ModelOnlyPipeline(Pipeline):
+    def __init__(self, model: nn.Module | None = None) -> None:
         nn.Module.__init__(self)
-        self.wrapped = TiltedModel()
+        self.wrapped = model or TiltedModel()
         cameras = SimpleNamespace(camera_to_worlds=torch.eye(4)[None, :3] * 2)
         self.datamanager = SimpleNamespace(train_dataset=SimpleNamespace(cameras=cameras))
 
@@ -67,15 +90,42 @@ def test_the_normal_map_tilts_the_way_gltf_reads_it(tmp_path):
 
 
 def test_no_normal_map_blurrier_than_the_mesh(tmp_path):
+    """Steps of 0.03 and 0.09 diagonals, 0.28 and 0.84 of the mean edge: the first resolves the ripple between the
+    vertices, the second blurs it more than the vertex normals do."""
     vertices, faces = grid(8)
-    up = torch.tensor([0.0, 0.0, 1.0]).expand(len(vertices), 3)
-    mesh = Mesh(torch.tensor(vertices).float(), torch.tensor(faces), up)
-    for step, has_map in ((0.01, True), (0.5, False)):
+    points = torch.tensor(vertices).float()
+    mesh = Mesh(points, torch.tensor(faces), RippledModel.normals(points[:, 0]))
+
+    def error(out: trimesh.Trimesh) -> float:
+        """Mean angle in degrees between the shading normals at the triangles' centres and the ripple's."""
+        normal = trimesh.unitize(vertex_normals[out.faces].mean(1))
+        texture = out.visual.material.normalTexture
+        if texture is not None:
+            uv = out.visual.uv[out.faces]
+            u, v = (uv.mean(1) * 256).astype(int).T
+            texel = np.asarray(texture)[255 - v, u] / 255 * 2 - 1
+            p = out.vertices[out.faces[0]]
+            along_u = np.linalg.solve(uv[0, 1:] - uv[0, 0], p[1:] - p[0])[0]
+            tangent = trimesh.unitize(along_u - (normal @ along_u)[:, None] * normal)
+            normal = (texel[:, :, None] * np.stack([tangent, np.cross(normal, tangent), normal], 1)).sum(1)
+        true = RippledModel.normals(torch.tensor(out.triangles_center[:, 0])).numpy()
+        return np.degrees(np.arccos((trimesh.unitize(normal) * true).sum(1).clip(-1, 1))).mean()
+
+    for step, has_map in ((0.03, True), (0.09, False)):
         export_textured_mesh_v2(
-            mesh, ModelOnlyPipeline(), tmp_path, texture_size=32, use_gpu_rasterization=False, normal_fd_step=step
+            mesh,
+            ModelOnlyPipeline(RippledModel()),
+            tmp_path,
+            texture_size=256,
+            use_gpu_rasterization=False,
+            normal_fd_step=step,
         )
-        out = trimesh.load(tmp_path / "mesh.glb", process=False, force="mesh")
-        assert (out.visual.material.normalTexture is not None) == has_map
+        (out,) = trimesh.load(tmp_path / "mesh.glb", process=False).geometry.values()
+        vertex_normals = np.array(out.vertex_normals)
+        with_map = error(out)
+        out.visual.material.normalTexture = None
+        without = error(out)
+        assert with_map < 0.5 * without if has_map else with_map == without
         assert (tmp_path / "normal.png").exists() == has_map
 
 
