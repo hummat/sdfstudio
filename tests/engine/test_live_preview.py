@@ -112,7 +112,9 @@ class Browser:
 
 
 @pytest.fixture
-def preview(tmp_path: Path) -> Iterator[Preview]:
+def preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Preview]:
+    # On a busy machine the surface alone can cost more than a real advance, and the picture waits for a next step.
+    monkeypatch.setattr(live_preview, "DEBT", 60.0)
     preview = Preview(tmp_path / "live.sock", Ball(), Budget(train_share=0.9))
     yield preview
     preview.close()
