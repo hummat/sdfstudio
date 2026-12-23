@@ -43,6 +43,8 @@ from torch import Tensor
 from sdfstudio.engine.live_preview import Budget, Preview
 from sdfstudio.engine.live_snapshots import Snapshots
 from sdfstudio.models.base_surface_model import SurfaceModel
+from sdfstudio.models.neus import NeuSModel
+from sdfstudio.models.volsdf import VolSDFModel
 from sdfstudio.utils import writer
 
 if TYPE_CHECKING:
@@ -115,11 +117,14 @@ class LiveHook(writer.Writer):
         except ValueError as error:
             self.producer.fail(error)
             return
-        if self.config.socket is not None and trainer.world_size > 1:
-            CONSOLE.print("[bold yellow]No live preview: it works with one GPU only")
+        model = trainer.pipeline.model
+        if self.config.socket is not None and (
+            trainer.world_size > 1 or not isinstance(model, (NeuSModel, VolSDFModel))
+        ):
+            CONSOLE.print("[bold yellow]No live preview: it needs a NeuS or VolSDF model and one GPU")
         elif self.config.socket is not None:
             try:
-                self.preview = Preview(self.config.socket, trainer.pipeline.model, self.budget, trainer.mixed_precision)
+                self.preview = Preview(self.config.socket, model, self.budget, trainer.mixed_precision)
             except OSError as error:
                 CONSOLE.print(f"[bold yellow]No live preview: {error}")
         if self.config.snapshots != "off":
