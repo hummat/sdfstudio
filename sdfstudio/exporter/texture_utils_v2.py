@@ -880,11 +880,14 @@ def export_textured_mesh_v2(
     coverage = float(valid_mask.float().mean().item() * 100.0)
     CONSOLE.print(f"UV atlas coverage: {coverage:.1f}%")
 
-    # Step 2: Compute ray length from mesh scale
+    # Step 2: Compute ray length from mesh scale. It must cross the whole soft surface, however fine the triangles are:
+    # rays of 0.2% of the diagonal gathered a third of a real scan's opacity, which baked its colours three times too
+    # dark. 1.25% is what a mesh of 50,000 faces gives.
     face_verts = vertices[vertex_of_uv[uv_faces]]
     edge_lengths = torch.norm(face_verts[:, 1] - face_verts[:, 0], dim=-1)
     edge_length = edge_lengths.mean().item()
-    ray_length = 2.0 * edge_length
+    diagonal = torch.linalg.norm(vertices.max(dim=0).values - vertices.min(dim=0).values).item()
+    ray_length = max(2.0 * edge_length, 0.0125 * diagonal)
     CONSOLE.print(f"Ray length: {ray_length:.4f}")
     # A PBR colour head separates base colour from lighting; the camera-direction RGB bake would only feed the
     # rgb.png debug map, so skip its extra renders.
@@ -892,7 +895,7 @@ def export_textured_mesh_v2(
         CONSOLE.print("PBR appearance: base colour from the field's diffuse output, metallic into ORM blue")
         num_cameras = 0
     if normal_fd_step is not None:
-        normal_fd_step *= torch.linalg.norm(vertices.max(dim=0).values - vertices.min(dim=0).values).item()
+        normal_fd_step *= diagonal
     # Central differences span two steps. Where that is longer than an edge, they are blurrier than the mesh's own
     # normals, and a map of them would hide relief the mesh has.
     normal_map = normal_fd_step is None or 2 * normal_fd_step < edge_length

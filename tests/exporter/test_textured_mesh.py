@@ -55,6 +55,14 @@ class RippledModel(TiltedModel):
         return {"rgb": torch.full((1, len(x), 3), 0.5), "normal": self.normals(x, self.step)[None]}
 
 
+class SoftModel(TiltedModel):
+    """Grey, but only rays longer than 1.2% of the unit square's diagonal cross its soft surface."""
+
+    def get_outputs_for_camera_ray_bundle(self, ray_bundle, progress=False, keys=None):
+        outputs = super().get_outputs_for_camera_ray_bundle(ray_bundle)
+        return {**outputs, "rgb": outputs["rgb"] * (ray_bundle.fars[..., :1] > 0.012 * 2**0.5)}
+
+
 class ModelOnlyPipeline(Pipeline):
     def __init__(self, model: nn.Module | None = None) -> None:
         nn.Module.__init__(self)
@@ -89,6 +97,18 @@ def test_the_normal_map_tilts_the_way_gltf_reads_it(tmp_path):
     along_u, up_image = np.linalg.solve(uv[1:] - uv[0], p[1:] - p[0])
     normal = texel @ np.stack([along_u / np.linalg.norm(along_u), up_image / np.linalg.norm(up_image), [0, 0, 1]])
     np.testing.assert_allclose(normal, TILT, atol=0.02)
+
+
+def test_a_fine_mesh_keeps_its_colours(tmp_path):
+    """Rays as short as the triangles would end inside the surface and bake it too dark."""
+    vertices, faces = grid(150)
+    up = torch.tensor([0.0, 0.0, 1.0]).expand(len(vertices), 3)
+    mesh = Mesh(torch.tensor(vertices).float(), torch.tensor(faces), up)
+    export_textured_mesh_v2(
+        mesh, ModelOnlyPipeline(SoftModel()), tmp_path, texture_size=32, use_gpu_rasterization=False
+    )
+    out = trimesh.load(tmp_path / "mesh.glb", process=False, force="mesh")
+    assert np.asarray(out.visual.material.baseColorTexture)[16, 16, 0] == pytest.approx(127, abs=2)
 
 
 def test_no_normal_map_blurrier_than_the_mesh(tmp_path):
