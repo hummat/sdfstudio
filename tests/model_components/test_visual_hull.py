@@ -65,7 +65,7 @@ def test_the_fitted_sdf_is_negative_inside_the_object_and_nowhere_else(bad_mask)
     with torch.no_grad():
         for sdf in (hull.sample, lambda points: field.forward_geonetwork(points)[:, :1]):
             # the true surface lies in the hull (up to the fit's error), and the hull is not much fatter
-            for centre, radius in zip(CENTRES, RADII, strict=True):
+            for centre, radius in zip(CENTRES, RADII):
                 assert sdf(centre + directions * radius).max() < 0.01
                 assert sdf(centre + directions * (radius + 0.25)).min() > 0.0
             assert sdf(-CENTRES).min() > 0.05

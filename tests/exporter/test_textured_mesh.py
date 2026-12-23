@@ -1,5 +1,7 @@
 """The exported mesh: shared vertices, glTF's normal-map convention, and the UV layout of dense meshes."""
 
+from __future__ import annotations
+
 from types import SimpleNamespace
 
 import numpy as np

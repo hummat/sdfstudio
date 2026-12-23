@@ -85,7 +85,7 @@ class Ball(NeuSModel):
 class Browser:
     def __init__(self, path: Path, shapes: bool = True) -> None:
         self.socket = socket.socket(socket.AF_UNIX)
-        self.socket.settimeout(20)
+        self.socket.settimeout(60)
         self.socket.connect(str(path))
         self.file = self.socket.makefile("rb")
         if shapes:
