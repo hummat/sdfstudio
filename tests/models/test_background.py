@@ -1,5 +1,5 @@
 """`background`: photo backgrounds show the background field behind the object's box and train without the mask
-loss; cut-outs keep the background colour and the mask loss."""
+loss; masked photos keep the background colour and the mask loss."""
 
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ def _model(monkeypatch, background: str, sdf_alpha: float, bg_density: float = 1
         # else the SDF has to paint the backdrop, on walls around the object
         pytest.param("photo", 0.0, 0.0, 1.0, id="background-without-density-still-shows"),
         pytest.param("photo", 1.0, 1e3, OBJECT_RGB, id="object-hides-background"),
-        pytest.param("cutout", 0.0, 1e3, 0.0, id="cutout-keeps-background-colour"),
+        pytest.param("masked", 0.0, 1e3, 0.0, id="masked-keeps-background-colour"),
     ],
 )
 def test_background_shows_behind_the_object_box(monkeypatch, background, sdf_alpha, bg_density, expected_rgb):
@@ -93,7 +93,7 @@ def test_background_shows_behind_the_object_box(monkeypatch, background, sdf_alp
 
 @pytest.mark.parametrize(
     ("background", "fg_mask_loss_mult", "expected"),
-    [("cutout", None, 0.01), ("photo", None, 0.0), ("photo", 0.5, 0.5), ("cutout", 0.0, 0.0)],
+    [("masked", None, 0.01), ("photo", None, 0.0), ("photo", 0.5, 0.5), ("masked", 0.0, 0.0)],
 )
 def test_the_mask_loss_follows_the_background_unless_set(background, fg_mask_loss_mult, expected):
     config = SurfaceModelConfig(background=background, fg_mask_loss_mult=fg_mask_loss_mult)

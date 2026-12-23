@@ -169,7 +169,7 @@ every surface model, not only `neus-grid`.
 | Flag | Values (default on `neus-grid`) | What it does |
 | --- | --- | --- |
 | `--pipeline.model.sdf-field.appearance` | `radiance`, `reflective`, `pbr` (`pbr`) | How the field turns geometry features into colour; see [Appearance](#2-appearance). Other methods default to `radiance`. |
-| `--pipeline.model.background` | `cutout`, `photo` (`photo`) | `cutout`: the object on a plain background, mask loss on (0.01). `photo`: the unmasked photo; a background model renders it behind the object and the mask loss is off. See [Background](#background). |
+| `--pipeline.model.background` | `masked`, `photo` (`photo`) | `masked`: the object on a plain background, mask loss on (0.01). `photo`: the unmasked photo; a background model renders it behind the object and the mask loss is off. See [Background](#background). |
 | `--pipeline.model.fg-mask-loss-mult` | float (unset) | Overrides the mask-loss weight that `background` implies. |
 | `--pipeline.model.iid-priors` | `none`, `roughness`, `all` (`none`) | Intrinsic-image priors from `iid_path`; see [Intrinsic-Image Priors](#intrinsic-image-priors). |
 | `--pipeline.model.iid-loss-mult` | float (0.1) | Weight of each enabled prior. |
@@ -380,7 +380,7 @@ We use the L1 loss for the RGB loss to supervise the volume rendered color at ea
 
 ## Mask Loss
 
-The (optional) mask loss can be helpful to separate the foreground object from the background. However, it requires additional masks as inputs. For example, in NeuralReconW, a segmentation network can be used to predict the sky region and the sky segmentation can be used as a label for the mask loss. The mask loss is used if masks are provided in the dataset and `--pipeline.model.background` is `cutout` (weight 0.01); `photo` turns it off (see [Background](#background)). You can override the weight via:
+The (optional) mask loss can be helpful to separate the foreground object from the background. However, it requires additional masks as inputs. For example, in NeuralReconW, a segmentation network can be used to predict the sky region and the sky segmentation can be used as a label for the mask loss. The mask loss is used if masks are provided in the dataset and `--pipeline.model.background` is `masked` (weight 0.01); `photo` turns it off (see [Background](#background)). You can override the weight via:
 
 ```
 --pipeline.model.fg-mask-loss-mult 0.001
@@ -637,9 +637,9 @@ fills the box, since the background field only replaces samples outside the unit
 
 ## Background
 
-``--pipeline.model.background {cutout,photo}`` (default ``cutout``; ``photo`` on ``neus-grid``).
+``--pipeline.model.background {masked,photo}`` (default ``masked``; ``photo`` on ``neus-grid``).
 
-- ``cutout``: the object on a plain background (``background-color``). With ``fg_mask`` in the data, the mask loss
+- ``masked``: the object on a plain background (``background-color``). With ``fg_mask`` in the data, the mask loss
   (0.01) pulls the object's rendered opacity onto the mask.
 - ``photo``: the unmasked photo. A background model (``background-model mlp`` or ``grid``) renders it behind the
   object and the mask loss is off. ``neus`` renders the background from where each ray leaves the object's box;
@@ -659,8 +659,8 @@ outside the unit sphere.
 Why: under the object bound a ``neus-facto`` background field never saw a sample, so a run on photo backgrounds
 painted the background with object density and filled the box.
 
-Measured: on ``neus-grid``, photo backgrounds beat cut-outs by F@0.1 +0.033, +0.036 and +0.011 on three GT scenes
-(one seed each). On ``neus-facto`` (10k steps, PBR, foreground fraction 0.75, against cut-out runs), Guard kept its
+Measured: on ``neus-grid``, photo backgrounds beat masked photos by F@0.1 +0.033, +0.036 and +0.011 on three GT scenes
+(one seed each). On ``neus-facto`` (10k steps, PBR, foreground fraction 0.75, against runs on masked photos), Guard kept its
 geometry (held-out mask IoU 0.938 vs 0.944) and gained 0.7 dB scaled PSNR, Gandalf collapsed (the SDF filled the box
 under a tilted sheet, IoU 0.08) and c3po lost geometry (F@0.1 visible 0.418 vs 0.475, IoU 0.794 vs 0.939), so use
 ``photo`` with ``neus-grid``, not with ``neus-facto``.

@@ -94,16 +94,16 @@ class SurfaceModelConfig(ModelConfig):
     """Whether to use average appearance embedding or zeros for inference."""
     eikonal_loss_mult: float = 0.1
     """Eikonal loss multiplier."""
-    background: Literal["cutout", "photo"] = "cutout"
+    background: Literal["masked", "photo"] = "masked"
     """What surrounds the object in the training images.
 
-    - "cutout": the object on a plain background; with `fg_mask` in the data, the mask loss pulls the object's
+    - "masked": the object on a plain background; with `fg_mask` in the data, the mask loss pulls the object's
       rendered opacity onto the mask.
     - "photo": the unmasked photo. The background model renders it behind the object (neus-facto under the object
       collider: from where each ray leaves the object's box) and the mask loss is off. Needs a background model.
     """
     fg_mask_loss_mult: Optional[float] = None
-    """Foreground mask loss multiplier; None takes the default of `background` (cutout 0.01, photo 0)."""
+    """Foreground mask loss multiplier; None takes the default of `background` (masked 0.01, photo 0)."""
     mono_normal_loss_mult: float = 0.0
     """Monocular normal consistency loss multiplier."""
     mono_normal_decay_end: int = 0
@@ -213,7 +213,7 @@ class SurfaceModelConfig(ModelConfig):
         """The foreground mask loss weight in effect: fg_mask_loss_mult if set, else the background's default."""
         if self.fg_mask_loss_mult is not None:
             return self.fg_mask_loss_mult
-        return 0.01 if self.background == "cutout" else 0.0
+        return 0.0 if self.background == "photo" else 0.01
 
 
 class SurfaceModel(Model):

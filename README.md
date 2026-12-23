@@ -41,7 +41,7 @@ This fork ([hummat/sdfstudio](https://github.com/hummat/sdfstudio)) includes sig
 - ✅ **Appearance choice** (`--pipeline.model.sdf-field.appearance radiance|reflective|pbr`): `pbr` gives base colour,
   roughness and metallic under a learned environment light, with optional ray-traced occlusion
   (`--pipeline.model.pbr-occlusion`)
-- ✅ **Background choice** (`--pipeline.model.background cutout|photo`): train on cut-outs with a mask loss or on the
+- ✅ **Background choice** (`--pipeline.model.background masked|photo`): train on masked photos with a mask loss or on the
   unmasked photos with a background model
 - ✅ Object bound, foreground and error-weighted ray sampling, clipped-highlight RGB loss
 - ✅ Monocular normal priors (with a linear decay), intrinsic-image priors (`--pipeline.model.iid-priors`) and
