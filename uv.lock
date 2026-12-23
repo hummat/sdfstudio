@@ -1666,6 +1666,22 @@ wheels = [
 ]
 
 [[package]]
+name = "ipywidgets"
+version = "8.1.9"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "comm" },
+    { name = "ipython" },
+    { name = "jupyterlab-widgets" },
+    { name = "traitlets" },
+    { name = "widgetsnbextension" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c9/7c/6db60eddf38547353b06d57941f5eee22a990640ce30479fd71a810507f2/ipywidgets-8.1.9.tar.gz", hash = "sha256:bcccba38a6ec3253f7a39c943cea5b9ad01999ce071396171adbc51c6a6a8613", size = 117252, upload-time = "2026-08-18T08:54:24.123Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c3/55/298e9b3b864a198234997e87a1471c1b17d7f3546ace6d18fb5cf1ce24b2/ipywidgets-8.1.9-py3-none-any.whl", hash = "sha256:f2b8cbcaae10252b809fbe4d7470db75c09b769a32cbf816d20e5ca6d3c5a79d", size = 140101, upload-time = "2026-08-18T08:54:22.339Z" },
+]
+
+[[package]]
 name = "isort"
 version = "6.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2054,6 +2070,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/90/51/9187be60d989df97f5f0aba133fa54e7300f17616e065d1ada7d7646b6d6/jupyterlab_pygments-0.3.0.tar.gz", hash = "sha256:721aca4d9029252b11cfa9d185e5b5af4d54772bb8072f9b7036f4170054d35d", size = 512900, upload-time = "2023-11-23T09:26:37.44Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b1/dd/ead9d8ea85bf202d90cc513b533f9c363121c7792674f78e0d8a854b63b4/jupyterlab_pygments-0.3.0-py3-none-any.whl", hash = "sha256:841a89020971da1d8693f1a99997aefc5dc424bb1b251fd6322462a1b8842780", size = 15884, upload-time = "2023-11-23T09:26:34.325Z" },
+]
+
+[[package]]
+name = "jupyterlab-widgets"
+version = "3.0.17"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/21/8b/e739cf9066ad5037a2d4b0a403f06da374fdccb9748221661c8b492d3dbc/jupyterlab_widgets-3.0.17.tar.gz", hash = "sha256:6e61fe21ca8a66039180a5cc52a433e07279d2fee79c8be963e00d55193f17a8", size = 213919, upload-time = "2026-08-18T08:52:17.511Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/33/ef/6d27fc118f58cb24886da413545a7efb0853d405fddbfd8b2d9ac09fbed4/jupyterlab_widgets-3.0.17-py3-none-any.whl", hash = "sha256:40ac1e9955acf116c4d995d9bfa082d86ad9ec6d91c4f134827cf5e0a5eb75e0", size = 217292, upload-time = "2026-08-18T08:52:15.47Z" },
 ]
 
 [[package]]
@@ -2695,10 +2720,9 @@ version = "0.5.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "rich" },
-    { name = "torch", version = "2.5.1", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython' or sys_platform != 'linux') and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "extra == 'extra-9-sdfstudio-cuda' or (extra == 'extra-9-sdfstudio-cpu' and extra == 'extra-9-sdfstudio-cuda-build')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/34/47/53f1c41ec636d80a9cd85682619e347155130846dd191ae657bd553ac057/nerfacc-0.5.2.tar.gz", hash = "sha256:90497783b1b846deb6c7f0704520ea7b3482a363f3a2e23e33bdf6e8bce6bda5", size = 52249, upload-time = "2023-04-24T08:01:07.76Z" }
 wheels = [
@@ -3066,6 +3090,16 @@ wheels = [
 ]
 
 [[package]]
+name = "nvidia-cusparselt-cu12"
+version = "0.6.2"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/98/8e/675498726c605c9441cf46653bd29cb1b8666da1fb1469ffa25f67f20c58/nvidia_cusparselt_cu12-0.6.2-py3-none-manylinux2014_aarch64.whl", hash = "sha256:067a7f6d03ea0d4841c85f0c6f1991c5dda98211f6302cb83a4ab234ee95bef8", size = 149422781, upload-time = "2024-07-23T17:35:27.203Z" },
+    { url = "https://files.pythonhosted.org/packages/78/a8/bcbb63b53a4b1234feeafb65544ee55495e1bb37ec31b999b963cbccfd1d/nvidia_cusparselt_cu12-0.6.2-py3-none-manylinux2014_x86_64.whl", hash = "sha256:df2c24502fd76ebafe7457dbc4716b2fec071aabaed4fb7691a201cde03704d9", size = 150057751, upload-time = "2024-07-23T02:35:53.074Z" },
+    { url = "https://files.pythonhosted.org/packages/56/8f/2c33082238b6c5e783a877dc8786ab62619e3e6171c083bd3bba6e3fe75e/nvidia_cusparselt_cu12-0.6.2-py3-none-win_amd64.whl", hash = "sha256:0057c91d230703924c0422feabe4ce768841f9b4b44d28586b6f6d2eb86fbe70", size = 148755794, upload-time = "2024-07-23T02:35:00.261Z" },
+]
+
+[[package]]
 name = "nvidia-nccl-cu12"
 version = "2.21.5"
 source = { registry = "https://pypi.org/simple" }
@@ -3129,6 +3163,39 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/df/c8/a138dce488ee99311f0f628ce44417f7b6a1f410e29b9c21ca29e7101ad5/open3d-0.19.0-cp39-cp39-macosx_13_0_x86_64.whl", hash = "sha256:c675d43a1aaffe1905698a5b63e47ffec4946870c7b1e3e79ec1b76e19842614", size = 75217005, upload-time = "2025-01-08T07:26:56.344Z" },
     { url = "https://files.pythonhosted.org/packages/32/b4/283b5041937e2516915c78b58482f63b79e00ee12daebaa1f0906cf873f2/open3d-0.19.0-cp39-cp39-manylinux_2_31_x86_64.whl", hash = "sha256:4187b5997650e5f7a5faebea28d1bb24a8a103c54e3f37e6a657b0b2cdd9c560", size = 447680634, upload-time = "2025-01-08T07:25:27.171Z" },
     { url = "https://files.pythonhosted.org/packages/5a/2d/8cd3cae15540a7d47170f202b79bd13ff556aef24020b8b2272b1f3e6514/open3d-0.19.0-cp39-cp39-win_amd64.whl", hash = "sha256:c7fe2fce6aa45e91dddb1430a0d29a460f1421870aee30472faed651df70375e", size = 69497339, upload-time = "2025-01-08T07:28:02.583Z" },
+]
+
+[[package]]
+name = "open3d-cpu"
+version = "0.19.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "addict" },
+    { name = "configargparse" },
+    { name = "dash" },
+    { name = "flask" },
+    { name = "ipywidgets" },
+    { name = "matplotlib", version = "3.9.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "matplotlib", version = "3.10.8", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "nbformat" },
+    { name = "numpy", version = "2.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "numpy", version = "2.4.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "pandas" },
+    { name = "pillow", version = "11.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "pillow", version = "12.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "pyquaternion" },
+    { name = "pyyaml" },
+    { name = "scikit-learn", version = "1.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "scikit-learn", version = "1.7.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "scikit-learn", version = "1.8.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "tqdm" },
+    { name = "werkzeug" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a2/59/06d4066245eb9831611a5a1c645ebbfa137fb33271d4f1ff5fec6731595d/open3d_cpu-0.19.0-cp310-cp310-manylinux_2_31_x86_64.whl", hash = "sha256:96c0ac939bc4accd7a5b86456e6c2408025f36f03b324a27e73b8778d47f8035", size = 99645491, upload-time = "2025-01-08T07:19:59.753Z" },
+    { url = "https://files.pythonhosted.org/packages/3b/cf/594247b6d76c2ad11f957544dffc441e82cd731035366318f26d8f980107/open3d_cpu-0.19.0-cp311-cp311-manylinux_2_31_x86_64.whl", hash = "sha256:ef477615f71708b7dad5c9cf912da13b57891f3ab4076c18c675ff27b73974f2", size = 99650635, upload-time = "2025-01-08T07:20:17.096Z" },
+    { url = "https://files.pythonhosted.org/packages/83/fd/e5c23792b333e068a985d9acde26d4a634e52e8348ad4b5f20c59ef06836/open3d_cpu-0.19.0-cp39-cp39-manylinux_2_31_x86_64.whl", hash = "sha256:37e032178733fd041e3d272c12b92fafd450bb65097adeae8883423cc6e50800", size = 99648351, upload-time = "2025-01-08T07:21:07.277Z" },
 ]
 
 [[package]]
@@ -4830,25 +4897,22 @@ dependencies = [
 [package.optional-dependencies]
 cpu = [
     { name = "nerfacc" },
-    { name = "torch", version = "2.5.1", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "torchmetrics", extra = ["image"], marker = "extra == 'extra-9-sdfstudio-cpu'" },
-    { name = "torchvision", version = "0.20.1", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torchvision", version = "0.20.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torchvision", version = "0.21.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torchvision", version = "0.21.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
 ]
 cuda = [
     { name = "nerfacc" },
-    { name = "torch", version = "2.5.1", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython' or sys_platform != 'linux') and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" } },
     { name = "torchmetrics", extra = ["image"], marker = "extra == 'extra-9-sdfstudio-cuda' or (extra == 'extra-9-sdfstudio-cpu' and extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torchvision", version = "0.20.1", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torchvision", version = "0.20.1+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython' or sys_platform != 'linux') and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torchvision", version = "0.21.0+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" } },
 ]
 cuda-build = [
     { name = "nvdiffrast" },
     { name = "tinycudann" },
-    { name = "torch", version = "2.5.1", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda-build' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython' or sys_platform != 'linux') and extra == 'extra-9-sdfstudio-cuda-build' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" } },
 ]
 dev = [
     { name = "pylint", version = "3.3.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
@@ -4876,11 +4940,13 @@ docs = [
     { name = "sphinxext-opengraph" },
 ]
 export = [
-    { name = "open3d" },
+    { name = "open3d", marker = "platform_machine != 'x86_64' or sys_platform != 'linux'" },
+    { name = "open3d-cpu", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "pymeshlab" },
 ]
 open3d = [
-    { name = "open3d" },
+    { name = "open3d", marker = "platform_machine != 'x86_64' or sys_platform != 'linux'" },
+    { name = "open3d-cpu", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
 ]
 raw = [
     { name = "rawpy" },
@@ -4913,8 +4979,10 @@ requires-dist = [
     { name = "nerfacc", marker = "extra == 'cpu'", specifier = "==0.5.2" },
     { name = "nerfacc", marker = "extra == 'cuda'", specifier = "==0.5.2" },
     { name = "nvdiffrast", marker = "extra == 'cuda-build'", git = "https://github.com/NVlabs/nvdiffrast" },
-    { name = "open3d", marker = "extra == 'export'", specifier = ">=0.19.0,<0.20.0" },
-    { name = "open3d", marker = "extra == 'open3d'", specifier = ">=0.19.0,<0.20.0" },
+    { name = "open3d", marker = "(platform_machine != 'x86_64' or sys_platform != 'linux') and extra == 'export'", specifier = ">=0.19.0,<0.20.0" },
+    { name = "open3d", marker = "(platform_machine != 'x86_64' or sys_platform != 'linux') and extra == 'open3d'", specifier = ">=0.19.0,<0.20.0" },
+    { name = "open3d-cpu", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'export'", specifier = ">=0.19.0,<0.20.0" },
+    { name = "open3d-cpu", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'open3d'", specifier = ">=0.19.0,<0.20.0" },
     { name = "opencv-python-headless" },
     { name = "pylint", marker = "extra == 'dev'" },
     { name = "pymeshlab", marker = "extra == 'export'", specifier = ">=2023.12" },
@@ -4936,13 +5004,13 @@ requires-dist = [
     { name = "sphinxext-opengraph", marker = "extra == 'docs'", specifier = "==0.6.3" },
     { name = "tensorboard" },
     { name = "tinycudann", marker = "extra == 'cuda-build'", git = "https://github.com/NVlabs/tiny-cuda-nn?subdirectory=bindings%2Ftorch" },
-    { name = "torch", marker = "extra == 'cpu'", specifier = ">=2.0,<2.6", index = "https://download.pytorch.org/whl/cpu", conflict = { package = "sdfstudio", extra = "cpu" } },
-    { name = "torch", marker = "extra == 'cuda'", specifier = ">=2.0,<2.6", index = "https://download.pytorch.org/whl/cu124", conflict = { package = "sdfstudio", extra = "cuda" } },
-    { name = "torch", marker = "extra == 'cuda-build'", specifier = ">=2.0,<2.6", index = "https://download.pytorch.org/whl/cu124", conflict = { package = "sdfstudio", extra = "cuda-build" } },
+    { name = "torch", marker = "extra == 'cpu'", specifier = ">=2.0,<2.7", index = "https://download.pytorch.org/whl/cpu", conflict = { package = "sdfstudio", extra = "cpu" } },
+    { name = "torch", marker = "extra == 'cuda'", specifier = ">=2.0,<2.7", index = "https://download.pytorch.org/whl/cu124", conflict = { package = "sdfstudio", extra = "cuda" } },
+    { name = "torch", marker = "extra == 'cuda-build'", specifier = ">=2.0,<2.7", index = "https://download.pytorch.org/whl/cu124", conflict = { package = "sdfstudio", extra = "cuda-build" } },
     { name = "torchmetrics", extras = ["image"], marker = "extra == 'cpu'" },
     { name = "torchmetrics", extras = ["image"], marker = "extra == 'cuda'" },
-    { name = "torchvision", marker = "extra == 'cpu'", specifier = ">=0.15,<=0.20.1", index = "https://download.pytorch.org/whl/cpu", conflict = { package = "sdfstudio", extra = "cpu" } },
-    { name = "torchvision", marker = "extra == 'cuda'", specifier = ">=0.15,<=0.20.1", index = "https://download.pytorch.org/whl/cu124", conflict = { package = "sdfstudio", extra = "cuda" } },
+    { name = "torchvision", marker = "extra == 'cpu'", specifier = ">=0.15,<=0.21.0", index = "https://download.pytorch.org/whl/cpu", conflict = { package = "sdfstudio", extra = "cpu" } },
+    { name = "torchvision", marker = "extra == 'cuda'", specifier = ">=0.15,<=0.21.0", index = "https://download.pytorch.org/whl/cu124", conflict = { package = "sdfstudio", extra = "cuda" } },
     { name = "tornado" },
     { name = "trimesh" },
     { name = "typeguard", marker = "extra == 'dev'" },
@@ -5490,118 +5558,94 @@ wheels = [
 
 [[package]]
 name = "torch"
-version = "2.5.1"
+version = "2.6.0"
 source = { registry = "https://download.pytorch.org/whl/cpu" }
 resolution-markers = [
-    "python_full_version >= '3.11' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version >= '3.11' and sys_platform == 'darwin'",
-    "python_full_version == '3.10.*' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version == '3.10.*' and sys_platform == 'darwin'",
-    "python_full_version < '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version < '3.10' and sys_platform == 'darwin'",
 ]
 dependencies = [
-    { name = "filelock", version = "3.19.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "filelock", version = "3.20.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and ((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "fsspec", version = "2025.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "fsspec", version = "2026.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and ((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "jinja2", marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "networkx", version = "3.2.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*' and ((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and ((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "sympy", marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "typing-extensions", marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "filelock", version = "3.19.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "filelock", version = "3.20.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "fsspec", version = "2025.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "fsspec", version = "2026.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "jinja2", marker = "sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "networkx", version = "3.2.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*' and sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "sympy", marker = "sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "typing-extensions", marker = "sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
 ]
 wheels = [
-    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.5.1-cp310-cp310-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:269b10c34430aa8e9643dbe035dc525c4a9b1d671cd3dbc8ecbcaed280ae322d", upload-time = "2024-10-29T23:01:59Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.5.1-cp310-none-macosx_11_0_arm64.whl", hash = "sha256:23d062bf70776a3d04dbe74db950db2a5245e1ba4f27208a87f0d743b0d06e86", upload-time = "2024-10-29T23:02:03Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.5.1-cp311-cp311-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:d5b3203f191bc40783c99488d2e776dcf93ac431a59491d627a1ca5b3ae20b22", upload-time = "2024-10-29T23:02:06Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.5.1-cp311-none-macosx_11_0_arm64.whl", hash = "sha256:31f8c39660962f9ae4eeec995e3049b5492eb7360dd4f07377658ef4d728fa4c", upload-time = "2024-10-29T23:02:11Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.5.1-cp39-cp39-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:c74f73da179fa7eaa2167ab0b493f267ae481a6c007249e2674cbd0baf4a5cc1", upload-time = "2024-10-29T23:02:22Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.5.1-cp39-none-macosx_11_0_arm64.whl", hash = "sha256:8046768b7f6d35b85d101b4b38cba8aa2f3cd51952bc4c06a49580f2ce682291", upload-time = "2024-10-29T23:02:26Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.6.0-cp310-none-macosx_11_0_arm64.whl", hash = "sha256:09e06f9949e1a0518c5b09fe95295bc9661f219d9ecb6f9893e5123e10696628", upload-time = "2025-01-30T00:39:44Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.6.0-cp311-none-macosx_11_0_arm64.whl", hash = "sha256:94fc63b3b4bedd327af588696559f68c264440e2503cc9e6954019473d74ae21", upload-time = "2025-01-30T00:39:47Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.6.0-cp39-none-macosx_11_0_arm64.whl", hash = "sha256:265f70de5fd45b864d924b64be1797f86e76c8e48a02c2a3a6fc7ec247d2226c", upload-time = "2025-01-30T00:39:55Z" },
 ]
 
 [[package]]
 name = "torch"
-version = "2.5.1"
-source = { registry = "https://download.pytorch.org/whl/cu124" }
-resolution-markers = [
-    "python_full_version >= '3.11' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-    "python_full_version == '3.10.*' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-    "python_full_version < '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
-dependencies = [
-    { name = "filelock", version = "3.19.1", source = { registry = "https://pypi.org/simple" }, marker = "((python_full_version < '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "filelock", version = "3.20.3", source = { registry = "https://pypi.org/simple" }, marker = "((python_full_version >= '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "fsspec", version = "2025.10.0", source = { registry = "https://pypi.org/simple" }, marker = "((python_full_version < '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "fsspec", version = "2026.1.0", source = { registry = "https://pypi.org/simple" }, marker = "((python_full_version >= '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "jinja2", marker = "((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "networkx", version = "3.2.1", source = { registry = "https://pypi.org/simple" }, marker = "((python_full_version < '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "((python_full_version == '3.10.*' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "((python_full_version >= '3.11' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "sympy", marker = "((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "typing-extensions", marker = "((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-]
-wheels = [
-    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.5.1-cp310-cp310-linux_aarch64.whl", hash = "sha256:d468d0eddc188aa3c1e417ec24ce615c48c0c3f592b0354d9d3b99837ef5faa6", upload-time = "2024-10-29T23:40:11Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.5.1-cp311-cp311-linux_aarch64.whl", hash = "sha256:e080353c245b752cd84122e4656261eee6d4323a37cfb7d13e0fffd847bae1a3", upload-time = "2024-10-29T23:41:55Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.5.1-cp39-cp39-linux_aarch64.whl", hash = "sha256:012887a6190e562cb266d2210052c5deb5113f520a46dc2beaa57d76144a0e9b", upload-time = "2024-10-29T23:45:19Z" },
-]
-
-[[package]]
-name = "torch"
-version = "2.5.1+cpu"
+version = "2.6.0+cpu"
 source = { registry = "https://download.pytorch.org/whl/cpu" }
 resolution-markers = [
     "python_full_version >= '3.11' and ((platform_machine != 'aarch64' and sys_platform == 'linux') or (platform_python_implementation != 'CPython' and sys_platform == 'linux'))",
+    "python_full_version >= '3.11' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version >= '3.11' and sys_platform != 'darwin' and sys_platform != 'linux'",
     "python_full_version == '3.10.*' and ((platform_machine != 'aarch64' and sys_platform == 'linux') or (platform_python_implementation != 'CPython' and sys_platform == 'linux'))",
+    "python_full_version == '3.10.*' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version == '3.10.*' and sys_platform != 'darwin' and sys_platform != 'linux'",
     "python_full_version < '3.10' and ((platform_machine != 'aarch64' and sys_platform == 'linux') or (platform_python_implementation != 'CPython' and sys_platform == 'linux'))",
+    "python_full_version < '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version < '3.10' and sys_platform != 'darwin' and sys_platform != 'linux'",
 ]
 dependencies = [
-    { name = "filelock", version = "3.19.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "filelock", version = "3.20.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and ((platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "fsspec", version = "2025.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "fsspec", version = "2026.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and ((platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "jinja2", marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "networkx", version = "3.2.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*' and ((platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and ((platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "sympy", marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "typing-extensions", marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "filelock", version = "3.19.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "filelock", version = "3.20.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "fsspec", version = "2025.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "fsspec", version = "2026.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "jinja2", marker = "sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "networkx", version = "3.2.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*' and sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "sympy", marker = "sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "typing-extensions", marker = "sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
 ]
 wheels = [
-    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.5.1%2Bcpu-cp310-cp310-linux_x86_64.whl", hash = "sha256:7f91a2200e352745d70e22396bd501448e28350fbdbd8d8b1c83037e25451150", upload-time = "2024-10-29T23:00:34Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.5.1%2Bcpu-cp310-cp310-win_amd64.whl", hash = "sha256:df93157482b672892d29134d3fae9d38ba3219702faedd79f407eb36774c56ce", upload-time = "2024-10-29T23:00:44Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.5.1%2Bcpu-cp311-cp311-linux_x86_64.whl", hash = "sha256:07d7c9e069123d5af08b0cf0013d74f680b2d8be7d9e2cf561a52c90c55d9409", upload-time = "2024-10-29T23:00:55Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.5.1%2Bcpu-cp311-cp311-win_amd64.whl", hash = "sha256:81531d4d5ca74163dc9574b87396531e546a60cceb6253303c7db6a21e867fdf", upload-time = "2024-10-29T23:01:02Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.5.1%2Bcpu-cp39-cp39-linux_x86_64.whl", hash = "sha256:a3ad26468abc5ee601aba49ff02f72387ae734b0900aa589b890c80d72b7b26b", upload-time = "2024-10-29T23:01:40Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.5.1%2Bcpu-cp39-cp39-win_amd64.whl", hash = "sha256:2ebd0b6135dc60b96ce51349c92c9757b2b9634a6b90045dfab3eb4921a4d62f", upload-time = "2024-10-29T23:01:49Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.6.0%2Bcpu-cp310-cp310-linux_x86_64.whl", hash = "sha256:35a9e78b7e4096968b54c1a198687b981569c50ae93e661aa430f9fd208da102", upload-time = "2025-01-30T00:37:48Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.6.0%2Bcpu-cp310-cp310-manylinux_2_28_aarch64.whl", hash = "sha256:90832f4d118c566b8652a2196ac695fc1f14cf420db27b5a1b41c7eaaf2141e9", upload-time = "2025-01-30T00:37:57Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.6.0%2Bcpu-cp310-cp310-win_amd64.whl", hash = "sha256:6e22f0b13db8d53e55bcb3b46c9dd4b6676d1c44051b56753e745cec3075b333", upload-time = "2025-01-30T00:38:01Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.6.0%2Bcpu-cp311-cp311-linux_x86_64.whl", hash = "sha256:5b6ae523bfb67088a17ca7734d131548a2e60346c622621e4248ed09dd0790cc", upload-time = "2025-01-30T00:38:11Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.6.0%2Bcpu-cp311-cp311-manylinux_2_28_aarch64.whl", hash = "sha256:d3dab9fb0294f268aec28e8aaba834e9d006b90a50db5bc2fe2191a9d48c6084", upload-time = "2025-01-30T00:38:19Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.6.0%2Bcpu-cp311-cp311-win_amd64.whl", hash = "sha256:24c9d3d13b9ea769dd7bd5c11cfa1fc463fd7391397156565484565ca685d908", upload-time = "2025-01-30T00:38:23Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.6.0%2Bcpu-cp39-cp39-linux_x86_64.whl", hash = "sha256:b68274aeb4047ba8c73e903f0621e2a4adb54ad5282b0845689c3e1dcd2e2546", upload-time = "2025-01-30T00:39:24Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.6.0%2Bcpu-cp39-cp39-manylinux_2_28_aarch64.whl", hash = "sha256:2ab9c6b3d6eea506bda9b82a0155e974d8ef8e38b417589d144568b4fa59afe1", upload-time = "2025-01-30T00:39:31Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torch-2.6.0%2Bcpu-cp39-cp39-win_amd64.whl", hash = "sha256:e4a85b58ed455915ee66809ca45e0190a76d652d7e6210b72f53a0219459613b", upload-time = "2025-01-30T00:39:35Z" },
 ]
 
 [[package]]
 name = "torch"
-version = "2.5.1+cu124"
+version = "2.6.0+cu124"
 source = { registry = "https://download.pytorch.org/whl/cu124" }
 resolution-markers = [
     "python_full_version >= '3.11' and ((platform_machine != 'aarch64' and sys_platform == 'linux') or (platform_python_implementation != 'CPython' and sys_platform == 'linux'))",
+    "python_full_version >= '3.11' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version >= '3.11' and sys_platform != 'linux'",
     "python_full_version == '3.10.*' and ((platform_machine != 'aarch64' and sys_platform == 'linux') or (platform_python_implementation != 'CPython' and sys_platform == 'linux'))",
+    "python_full_version == '3.10.*' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version == '3.10.*' and sys_platform != 'linux'",
     "python_full_version < '3.10' and ((platform_machine != 'aarch64' and sys_platform == 'linux') or (platform_python_implementation != 'CPython' and sys_platform == 'linux'))",
+    "python_full_version < '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version < '3.10' and sys_platform != 'linux'",
 ]
 dependencies = [
-    { name = "filelock", version = "3.19.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda') or (platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda-build') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda-build') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda-build')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "filelock", version = "3.20.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and ((platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda') or (platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda-build') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda-build') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda-build')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "fsspec", version = "2025.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda') or (platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda-build') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda-build') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda-build')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "fsspec", version = "2026.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and ((platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda') or (platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda-build') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda-build') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda-build')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "jinja2", marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython' or sys_platform != 'linux' or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "networkx", version = "3.2.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda') or (platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda-build') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda-build') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda-build')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*' and ((platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda') or (platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda-build') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda-build') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda-build')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and ((platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda') or (platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda-build') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda-build') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda-build')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "filelock", version = "3.19.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "filelock", version = "3.20.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.10' or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "fsspec", version = "2025.10.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "fsspec", version = "2026.1.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.10' or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "jinja2", marker = "extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build'" },
+    { name = "networkx", version = "3.2.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version == '3.10.*' or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "nvidia-cublas-cu12", marker = "((platform_machine == 'x86_64' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "nvidia-cuda-cupti-cu12", marker = "((platform_machine == 'x86_64' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "nvidia-cuda-nvrtc-cu12", marker = "((platform_machine == 'x86_64' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
@@ -5611,20 +5655,21 @@ dependencies = [
     { name = "nvidia-curand-cu12", marker = "((platform_machine == 'x86_64' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "nvidia-cusolver-cu12", marker = "((platform_machine == 'x86_64' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "nvidia-cusparse-cu12", marker = "((platform_machine == 'x86_64' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "nvidia-cusparselt-cu12", marker = "((platform_machine == 'x86_64' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "nvidia-nccl-cu12", marker = "((platform_machine == 'x86_64' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "nvidia-nvjitlink-cu12", marker = "((platform_machine == 'x86_64' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "nvidia-nvtx-cu12", marker = "((platform_machine == 'x86_64' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "sympy", marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython' or sys_platform != 'linux' or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "sympy", marker = "extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build'" },
     { name = "triton", marker = "((platform_machine == 'x86_64' and sys_platform == 'linux') or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "typing-extensions", marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython' or sys_platform != 'linux' or extra == 'extra-9-sdfstudio-cpu') and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "typing-extensions", marker = "extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build'" },
 ]
 wheels = [
-    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.5.1%2Bcu124-cp310-cp310-linux_x86_64.whl", hash = "sha256:9dde30f399ca22137455cca4d47140dfb7f4176e2d16a9729fc044eebfadb13a", upload-time = "2024-10-29T23:29:41Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.5.1%2Bcu124-cp310-cp310-win_amd64.whl", hash = "sha256:6f99d8459369cfd6661c2aee14787592fe50156a33faf9ef643ba04e42d6543f", upload-time = "2024-10-29T23:30:19Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.5.1%2Bcu124-cp311-cp311-linux_x86_64.whl", hash = "sha256:6b2966ede9affe2fd69e0765691ca723ec870e0c34c7761f4d5b8e318383fdaf", upload-time = "2024-10-29T23:32:09Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.5.1%2Bcu124-cp311-cp311-win_amd64.whl", hash = "sha256:6c8a7003ef1327479ede284b6e5ab3527d3900c2b2d401af15bcc50f2245a59f", upload-time = "2024-10-29T23:32:50Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.5.1%2Bcu124-cp39-cp39-linux_x86_64.whl", hash = "sha256:d681b8be3fdc2cd41112310db3c3904f7c6a09a7ae28d042ae0af3af01c8fcda", upload-time = "2024-10-29T23:37:42Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.5.1%2Bcu124-cp39-cp39-win_amd64.whl", hash = "sha256:9036c4372dec409842a80965d94b7b0fb4298e0967ceb03336a42c83778faa6f", upload-time = "2024-10-29T23:38:22Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.6.0%2Bcu124-cp310-cp310-linux_x86_64.whl", hash = "sha256:7f2ba7f7c0459320a521696f6b5bccc187f59890b23c9dfb6c49b0b87c6bfc97", upload-time = "2025-01-30T00:53:02Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.6.0%2Bcu124-cp310-cp310-win_amd64.whl", hash = "sha256:7cc45c5b39d74875cfafe908b7f55c544147cc16b01e795feb2fe766583efe78", upload-time = "2025-01-30T00:53:32Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.6.0%2Bcu124-cp311-cp311-linux_x86_64.whl", hash = "sha256:d4c3e9a8d31a7c0fcbb9da17c31a1917e1fac26c566a4cfbd8c9568ad7cade79", upload-time = "2025-01-30T00:55:01Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.6.0%2Bcu124-cp311-cp311-win_amd64.whl", hash = "sha256:6a1fb2714e9323f11edb6e8abf7aad5f79e45ad25c081cde87681a18d99c29eb", upload-time = "2025-01-30T00:55:31Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.6.0%2Bcu124-cp39-cp39-linux_x86_64.whl", hash = "sha256:e661267cd0242462ab100bdd67f651988aa9f67eb31609d6909afcac891df612", upload-time = "2025-01-30T01:02:00Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu124/torch-2.6.0%2Bcu124-cp39-cp39-win_amd64.whl", hash = "sha256:c2eb62b99161d87be486c88fd82441274cc892bce8c48dbc28c055cb147732ce", upload-time = "2025-01-30T01:02:32Z" },
 ]
 
 [[package]]
@@ -5640,14 +5685,12 @@ dependencies = [
     { name = "scipy", version = "1.13.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and (extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cuda') or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*' and (extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cuda') or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and (extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cuda') or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython' or sys_platform != 'linux') and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torchvision", version = "0.20.1", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torchvision", version = "0.20.1", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torchvision", version = "0.20.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torchvision", version = "0.20.1+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython' or sys_platform != 'linux') and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "extra == 'extra-9-sdfstudio-cuda' or (extra == 'extra-9-sdfstudio-cpu' and extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torchvision", version = "0.21.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torchvision", version = "0.21.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torchvision", version = "0.21.0+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "extra == 'extra-9-sdfstudio-cuda' or (extra == 'extra-9-sdfstudio-cpu' and extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "tqdm" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/dd/72/687a54bab9a11e351cff3859ece48fb58e13786a493eb13a5da32b42de32/torch_fidelity-0.3.0.tar.gz", hash = "sha256:3d3e33db98919759cc4f3f24cb27e1e74bdc7c905d90a780630e4e1c18492b66", size = 31797, upload-time = "2021-06-15T16:10:50.758Z" }
@@ -5665,10 +5708,9 @@ dependencies = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*' and (extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cuda') or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "numpy", version = "2.4.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and (extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cuda') or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "packaging" },
-    { name = "torch", version = "2.5.1", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython' or sys_platform != 'linux') and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "extra == 'extra-9-sdfstudio-cuda' or (extra == 'extra-9-sdfstudio-cpu' and extra == 'extra-9-sdfstudio-cuda-build')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/85/2e/48a887a59ecc4a10ce9e8b35b3e3c5cef29d902c4eac143378526e7485cb/torchmetrics-1.8.2.tar.gz", hash = "sha256:cf64a901036bf107f17a524009eea7781c9c5315d130713aeca5747a686fe7a5", size = 580679, upload-time = "2025-09-03T14:00:54.077Z" }
 wheels = [
@@ -5681,15 +5723,14 @@ image = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*' and (extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cuda') or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and (extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cuda') or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "torch-fidelity" },
-    { name = "torchvision", version = "0.20.1", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torchvision", version = "0.20.1", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torchvision", version = "0.20.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torchvision", version = "0.20.1+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython' or sys_platform != 'linux') and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torchvision", version = "0.21.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torchvision", version = "0.21.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torchvision", version = "0.21.0+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "extra == 'extra-9-sdfstudio-cuda' or (extra == 'extra-9-sdfstudio-cpu' and extra == 'extra-9-sdfstudio-cuda-build')" },
 ]
 
 [[package]]
 name = "torchvision"
-version = "0.20.1"
+version = "0.21.0"
 source = { registry = "https://download.pytorch.org/whl/cpu" }
 resolution-markers = [
     "python_full_version >= '3.11' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
@@ -5705,43 +5746,21 @@ dependencies = [
     { name = "numpy", version = "2.4.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and ((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "pillow", version = "11.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "pillow", version = "12.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and ((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
 ]
 wheels = [
-    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.20.1-cp310-cp310-linux_aarch64.whl", hash = "sha256:75f8a4d51a593c4bab6c9bf7d75bdd88691b00a53b07656678bc55a3a753dd73", upload-time = "2024-10-29T23:02:44Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.20.1-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:4878fefb96ef293d06c27210918adc83c399d9faaf34cda5a63e129f772328f1", upload-time = "2024-10-29T23:02:45Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.20.1-cp311-cp311-linux_aarch64.whl", hash = "sha256:a40d766345927639da322c693934e5f91b1ba2218846c7104b868dea2314ce8e", upload-time = "2024-10-29T23:02:45Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.20.1-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:344b339e15e6bbb59ee0700772616d0afefd209920c762b1604368d8c3458322", upload-time = "2024-10-29T23:02:46Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.20.1-cp39-cp39-linux_aarch64.whl", hash = "sha256:abcb8005de8dc393dbd1310ecb669dc68ab664b9107af6d698a6341d1d3f2c3c", upload-time = "2024-10-29T23:02:48Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.20.1-cp39-cp39-macosx_11_0_arm64.whl", hash = "sha256:2cd58406978b813188cf4e9135b218775b57e0bb86d4a88f0339874b8a224819", upload-time = "2024-10-29T23:02:48Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.21.0-cp310-cp310-linux_aarch64.whl", hash = "sha256:54815e0a56dde95cc6ec952577f67e0dc151eadd928e8d9f6a7f821d69a4a734", upload-time = "2025-01-30T00:40:08Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.21.0-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:044ea420b8c6c3162a234cada8e2025b9076fa82504758cd11ec5d0f8cd9fa37", upload-time = "2025-01-30T00:40:09Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.21.0-cp311-cp311-linux_aarch64.whl", hash = "sha256:54454923a50104c66a9ab6bd8b73a11c2fc218c964b1006d5d1fe5b442c3dcb6", upload-time = "2025-01-30T00:40:09Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.21.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:110d115333524d60e9e474d53c7d20f096dbd8a080232f88dddb90566f90064c", upload-time = "2025-01-30T00:40:10Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.21.0-cp39-cp39-linux_aarch64.whl", hash = "sha256:6bdce3890fa949219de129e85e4f6d544598af3c073afe5c44e14aed15bdcbb2", upload-time = "2025-01-30T00:40:12Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.21.0-cp39-cp39-macosx_11_0_arm64.whl", hash = "sha256:5c22caeaae8b3c36d93459f1a5294e6f43306cff856ed243189a229331a404b4", upload-time = "2025-01-30T00:40:12Z" },
 ]
 
 [[package]]
 name = "torchvision"
-version = "0.20.1"
-source = { registry = "https://download.pytorch.org/whl/cu124" }
-resolution-markers = [
-    "python_full_version >= '3.11' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-    "python_full_version == '3.10.*' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-    "python_full_version < '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
-dependencies = [
-    { name = "numpy", version = "2.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "numpy", version = "2.4.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "pillow", version = "11.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "pillow", version = "12.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-]
-wheels = [
-    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.20.1-cp310-cp310-linux_aarch64.whl", hash = "sha256:38765e53653f93e529e329755992ddbea81091aacedb61ed053f6a14efb289e5", upload-time = "2024-10-29T23:47:16Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.20.1-cp311-cp311-linux_aarch64.whl", hash = "sha256:2c5350a08abe005a16c316ae961207a409d0e35df86240db5f77ec41345c82f3", upload-time = "2024-10-29T23:47:17Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.20.1-cp39-cp39-linux_aarch64.whl", hash = "sha256:e25b4ac3c9eec3f789f1c5491331dfe236b5f06a1f406ea82fa59fed4fc6f71e", upload-time = "2024-10-29T23:47:20Z" },
-]
-
-[[package]]
-name = "torchvision"
-version = "0.20.1+cpu"
+version = "0.21.0+cpu"
 source = { registry = "https://download.pytorch.org/whl/cpu" }
 resolution-markers = [
     "python_full_version >= '3.11' and ((platform_machine != 'aarch64' and sys_platform == 'linux') or (platform_python_implementation != 'CPython' and sys_platform == 'linux'))",
@@ -5757,44 +5776,47 @@ dependencies = [
     { name = "numpy", version = "2.4.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and ((platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "pillow", version = "11.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
     { name = "pillow", version = "12.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and ((platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu') or (sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython') and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cpu' or sys_platform != 'darwin' and sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cpu' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
 ]
 wheels = [
-    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.20.1%2Bcpu-cp310-cp310-linux_x86_64.whl", hash = "sha256:17bbc073920e429bf23a290472d51edc75e7b9809b81a93503d10d8edb6f3a6d", upload-time = "2024-10-29T23:02:42Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.20.1%2Bcpu-cp310-cp310-win_amd64.whl", hash = "sha256:58773dc7110425ff3ffa462ed32d5522deaed81179b24780136ebc493fb94feb", upload-time = "2024-10-29T23:02:42Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.20.1%2Bcpu-cp311-cp311-linux_x86_64.whl", hash = "sha256:a4153bcc9f6219596c65761aa00588704e91e3db91d911c251e614f6140ed047", upload-time = "2024-10-29T23:02:42Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.20.1%2Bcpu-cp311-cp311-win_amd64.whl", hash = "sha256:ebdeb19a49da0b5d11cc512a76b24a43971e17cfb9c1ec42564d0e300670d5fa", upload-time = "2024-10-29T23:02:42Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.20.1%2Bcpu-cp39-cp39-linux_x86_64.whl", hash = "sha256:a476464e8b3d4d1d7207a943e2c6a2f5c71219cd808167acde5731725280ae2a", upload-time = "2024-10-29T23:02:43Z" },
-    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.20.1%2Bcpu-cp39-cp39-win_amd64.whl", hash = "sha256:7470316f50404e5036fbdc820bacdebeb662bb0baa9601320dcdaecef7cba3a8", upload-time = "2024-10-29T23:02:44Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.21.0%2Bcpu-cp310-cp310-linux_x86_64.whl", hash = "sha256:4ed0a1be50676a7c589ba83b62c9dc0267a87e852b8cd9b7d6db27ab36c6d552", upload-time = "2025-01-30T00:40:05Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.21.0%2Bcpu-cp310-cp310-win_amd64.whl", hash = "sha256:554ca0f5948ac89911299f8bfb6f23936d867387ea213ab235adc2814b510d0c", upload-time = "2025-01-30T00:40:06Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.21.0%2Bcpu-cp311-cp311-linux_x86_64.whl", hash = "sha256:d67081026aad9642c46d3b14035f8ae69117468c09a07d628f3eafc7ae74841f", upload-time = "2025-01-30T00:40:06Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.21.0%2Bcpu-cp311-cp311-win_amd64.whl", hash = "sha256:852b96738a68592223f01a04e4bcc1b3906bef7eee41c99f27f3be5706046862", upload-time = "2025-01-30T00:40:06Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.21.0%2Bcpu-cp39-cp39-linux_x86_64.whl", hash = "sha256:45736c703050019f158f34ab1d031a313fe91412aef00e3f0d242251ec32a7aa", upload-time = "2025-01-30T00:40:07Z" },
+    { url = "https://download-r2.pytorch.org/whl/cpu/torchvision-0.21.0%2Bcpu-cp39-cp39-win_amd64.whl", hash = "sha256:9f369668a2c08b085a8797ea830d62bc009d73d3775cfb6c721567a61d5bcfb9", upload-time = "2025-01-30T00:40:08Z" },
 ]
 
 [[package]]
 name = "torchvision"
-version = "0.20.1+cu124"
+version = "0.21.0+cu124"
 source = { registry = "https://download.pytorch.org/whl/cu124" }
 resolution-markers = [
     "python_full_version >= '3.11' and ((platform_machine != 'aarch64' and sys_platform == 'linux') or (platform_python_implementation != 'CPython' and sys_platform == 'linux'))",
+    "python_full_version >= '3.11' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version >= '3.11' and sys_platform != 'linux'",
     "python_full_version == '3.10.*' and ((platform_machine != 'aarch64' and sys_platform == 'linux') or (platform_python_implementation != 'CPython' and sys_platform == 'linux'))",
+    "python_full_version == '3.10.*' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version == '3.10.*' and sys_platform != 'linux'",
     "python_full_version < '3.10' and ((platform_machine != 'aarch64' and sys_platform == 'linux') or (platform_python_implementation != 'CPython' and sys_platform == 'linux'))",
+    "python_full_version < '3.10' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "python_full_version < '3.10' and sys_platform != 'linux'",
 ]
 dependencies = [
-    { name = "numpy", version = "2.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*' and ((platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "numpy", version = "2.4.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and ((platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "pillow", version = "11.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "pillow", version = "12.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and ((platform_machine != 'aarch64' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and extra == 'extra-9-sdfstudio-cuda') or (sys_platform != 'linux' and extra == 'extra-9-sdfstudio-cuda')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "torch", version = "2.5.1+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "(platform_machine != 'aarch64' or platform_python_implementation != 'CPython' or sys_platform != 'linux') and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "numpy", version = "2.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "numpy", version = "2.4.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "pillow", version = "11.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "pillow", version = "12.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
+    { name = "torch", version = "2.6.0+cu124", source = { registry = "https://download.pytorch.org/whl/cu124" }, marker = "extra == 'extra-9-sdfstudio-cuda' or (extra == 'extra-9-sdfstudio-cpu' and extra == 'extra-9-sdfstudio-cuda-build')" },
 ]
 wheels = [
-    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.20.1%2Bcu124-cp310-cp310-linux_x86_64.whl", hash = "sha256:3a055e4e9040b129878d57c39db55f117f975899ff30dd70c8f2621d91170dbe", upload-time = "2024-10-29T23:47:12Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.20.1%2Bcu124-cp310-cp310-win_amd64.whl", hash = "sha256:b18c35fad1199d027f1b4a7a7027bbf8ab5e8d1dc6feb72431c2efaa58551c64", upload-time = "2024-10-29T23:47:13Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.20.1%2Bcu124-cp311-cp311-linux_x86_64.whl", hash = "sha256:a5f7eb5ef22f34a7d18fcbc27b6c01f7dde5cd530df311cdbdd31169f91cbd98", upload-time = "2024-10-29T23:47:14Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.20.1%2Bcu124-cp311-cp311-win_amd64.whl", hash = "sha256:15796b453a99ed0f0cbc249d129685ddc88157310135fb3addaf738a15db5306", upload-time = "2024-10-29T23:47:14Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.20.1%2Bcu124-cp39-cp39-linux_x86_64.whl", hash = "sha256:0bf4e2ce08bc7495734dc540953c65990e42ebb7c9ed27e2ff795154baef5cc0", upload-time = "2024-10-29T23:47:16Z" },
-    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.20.1%2Bcu124-cp39-cp39-win_amd64.whl", hash = "sha256:8d41e78a1c523926aafb48a36c652606ece5170a7f148cb2b146a49a0df50a57", upload-time = "2024-10-29T23:47:16Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.21.0%2Bcu124-cp310-cp310-linux_x86_64.whl", hash = "sha256:3d3e74018eaa7837c73e3764dad3b7792b7544401c25a42977e9744303731bd3", upload-time = "2025-01-30T01:04:28Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.21.0%2Bcu124-cp310-cp310-win_amd64.whl", hash = "sha256:0c6aefb70ab2b312065240c804e459ac7b0e449867afd469b38d2fd47f9391a7", upload-time = "2025-01-30T01:04:28Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.21.0%2Bcu124-cp311-cp311-linux_x86_64.whl", hash = "sha256:137376805aca5ba57bd2c7a3ecb8569df961dbe82b128aac9b3b0a7125ef9385", upload-time = "2025-01-30T01:04:28Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.21.0%2Bcu124-cp311-cp311-win_amd64.whl", hash = "sha256:000a013584ad2304ab30496318145f284ac364622addb5ee3a5abd2769ba146f", upload-time = "2025-01-30T01:04:29Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.21.0%2Bcu124-cp39-cp39-linux_x86_64.whl", hash = "sha256:6afb21a22f5497e08ea4dbd4544472330d8249bf09dafd239302552cad6906b2", upload-time = "2025-01-30T01:04:31Z" },
+    { url = "https://download-r2.pytorch.org/whl/cu124/torchvision-0.21.0%2Bcu124-cp39-cp39-win_amd64.whl", hash = "sha256:579b6a7fffc34a860c57a7131221ef125831f5961431f8da15760ab1ef752d44", upload-time = "2025-01-30T01:04:32Z" },
 ]
 
 [[package]]
@@ -5853,16 +5875,12 @@ wheels = [
 
 [[package]]
 name = "triton"
-version = "3.1.0"
+version = "3.2.0"
 source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "filelock", version = "3.19.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10' and ((platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda') or (platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda-build') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda-build')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-    { name = "filelock", version = "3.20.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10' and ((platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda') or (platform_machine != 'aarch64' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda-build') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda') or (platform_python_implementation != 'CPython' and sys_platform == 'linux' and extra == 'extra-9-sdfstudio-cuda-build')) or extra == 'extra-9-sdfstudio-cpu' and (extra == 'extra-9-sdfstudio-cuda' or extra == 'extra-9-sdfstudio-cuda-build')" },
-]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/98/29/69aa56dc0b2eb2602b553881e34243475ea2afd9699be042316842788ff5/triton-3.1.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:6b0dd10a925263abbe9fa37dcde67a5e9b2383fc269fdf59f5657cac38c5d1d8", size = 209460013, upload-time = "2024-10-14T16:05:32.106Z" },
-    { url = "https://files.pythonhosted.org/packages/86/17/d9a5cf4fcf46291856d1e90762e36cbabd2a56c7265da0d1d9508c8e3943/triton-3.1.0-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:0f34f6e7885d1bf0eaaf7ba875a5f0ce6f3c13ba98f9503651c1e6dc6757ed5c", size = 209506424, upload-time = "2024-10-14T16:05:42.337Z" },
-    { url = "https://files.pythonhosted.org/packages/c4/69/57e0fed438d547524e08bfedc587078314176ad1c15c8be904d3f03149ec/triton-3.1.0-cp39-cp39-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:aafa9a20cd0d9fee523cd4504aa7131807a864cd77dcf6efe7e981f18b8c6c11", size = 209460480, upload-time = "2024-10-14T16:06:13.116Z" },
+    { url = "https://files.pythonhosted.org/packages/01/65/3ffa90e158a2c82f0716eee8d26a725d241549b7d7aaf7e4f44ac03ebd89/triton-3.2.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:b3e54983cd51875855da7c68ec05c05cf8bb08df361b1d5b69e05e40b0c9bd62", size = 253090354, upload-time = "2025-01-22T19:12:21.872Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/2e/757d2280d4fefe7d33af7615124e7e298ae7b8e3bc4446cdb8e88b0f9bab/triton-3.2.0-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:8009a1fb093ee8546495e96731336a33fb8856a38e45bb4ab6affd6dbc3ba220", size = 253157636, upload-time = "2025-01-22T19:12:51.322Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/74/9f12bdedeb110242d8bb1bd621f6605e753ee0cbf73cf7f3a62b8173f190/triton-3.2.0-cp39-cp39-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:30ceed0eff2c4a73b14eb63e052992f44bbdf175f3fad21e1ac8097a772de7ee", size = 253057866, upload-time = "2025-01-22T19:14:23.943Z" },
 ]
 
 [[package]]
@@ -6001,6 +6019,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/8a/98/2d9906746cdc6a6ef809ae6338005b3f21bb568bea3165cfc6a243fdc25c/wheel-0.45.1.tar.gz", hash = "sha256:661e1abd9198507b1409a20c02106d9670b2576e916d58f520316666abca6729", size = 107545, upload-time = "2024-11-23T00:18:23.513Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0b/2c/87f3254fd8ffd29e4c02732eee68a83a1d3c346ae39bc6822dcbcb697f2b/wheel-0.45.1-py3-none-any.whl", hash = "sha256:708e7481cc80179af0e556bbf0cc00b8444c7321e2700b8d8580231d13017248", size = 72494, upload-time = "2024-11-23T00:18:21.207Z" },
+]
+
+[[package]]
+name = "widgetsnbextension"
+version = "4.0.16"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bf/60/bc7a980fc78837d6ef8f5940cca4cadc433364503a4c4d42e2a7a0de3231/widgetsnbextension-4.0.16.tar.gz", hash = "sha256:adeea0ae78f0856ee4945f413299801b82a0a01416303301f39a704282a37b73", size = 1111094, upload-time = "2026-08-18T08:52:55.859Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/34/95/40e17e20046b7bc820d29d09ae84ec157ec8dd6e6f6cd722626292c31b2e/widgetsnbextension-4.0.16-py3-none-any.whl", hash = "sha256:a31a8774885b96fe825462f5d6496166f0c7cae111195b6465c801d230eb5a4e", size = 2225148, upload-time = "2026-08-18T08:52:53.736Z" },
 ]
 
 [[package]]
