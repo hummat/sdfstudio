@@ -32,7 +32,9 @@ from sdfstudio.model_components.scene_colliders import ObjectCollider
 from sdfstudio.models.base_surface_model import SurfaceModel
 from sdfstudio.models.neus import NeuSModel
 
-MARCHES = 128  # looks at the grid along a ray
+GLANCES = 48  # looks at the grid along every ray, to leave out the ones that miss the object
+MARCHES = 256  # looks along those that may meet it: less than a cell apart, for a sword is no thicker than two
+STEEPEST = 4.0  # opacity at the grid's surface rises no faster than this per cell
 TAIL = 1e-3  # share of the opacity along a ray that is left out at either end
 FAINT = 1 / 512  # opacity in the grid below which a ray misses the object
 
@@ -62,14 +64,20 @@ def aim(model: SurfaceModel, grid: Grid, rays: RayBundle, samples: int) -> tuple
     """Which RAYS [N] can meet the object, as indices [M], and where to look along each [M, SAMPLES, 2]: the middle and
     the length of pieces that matter equally."""
     near, far = _span(model, grid, rays)
+    steps = torch.linspace(0, 1, GLANCES + 1, device=near.device)
+    glances = grid.at(rays.origins[:, None] + rays.directions[:, None] * (near + (far - near) * steps)[..., None])
+    # Between two glances the SDF falls by no more than half the way between them.
+    close = glances.amin(-1) < 0.5 * (far - near)[:, 0] / GLANCES + 2 * grid.spacing
+    maybe = (close & (far > near)[:, 0]).nonzero()[:, 0]
+    rays, near, far = rays[maybe], near[maybe], far[maybe]
     steps = torch.linspace(0, 1, MARCHES + 1, device=near.device)
     edges = near + (far - near) * steps  # [N, MARCHES + 1]
     sdf = grid.at(rays.origins[:, None] + rays.directions[:, None] * edges[..., None])
     # The grid knows the surface to about a cell: spread the samples at least that far.
-    seen = torch.sigmoid(sdf * sharpness(model).clamp_max(4 / grid.spacing))
+    seen = torch.sigmoid(sdf * sharpness(model).clamp_max(STEEPEST / grid.spacing))
     alpha = ((seen[:, :-1] - seen[:, 1:]) / seen[:, :-1].clamp_min(1e-6)).clamp(0, 1)
     through = torch.cumprod(1 - alpha, dim=-1)
-    hit = ((through[:, -1] < 1 - FAINT) & (far > near)[:, 0]).nonzero()[:, 0]
+    hit = (through[:, -1] < 1 - FAINT).nonzero()[:, 0]
     # Opacity along the ray, evenly from 0 to 1: every piece holds the same share of it.
     done = torch.cat([torch.zeros_like(through[hit, :1]), 1 - through[hit]], dim=-1)
     done = done + 1e-4 * steps  # strictly rising
@@ -84,7 +92,7 @@ def aim(model: SurfaceModel, grid: Grid, rays: RayBundle, samples: int) -> tuple
     starts, ends = edges[:, :-1], edges[:, 1:]
     # NeuS takes the SDF for a straight line along a piece. Along a ray that only brushes the object it is not, and a
     # long piece would become solid.
-    return hit, torch.stack([(starts + ends) / 2, (ends - starts).clamp_max(grid.spacing)], dim=-1)
+    return maybe[hit], torch.stack([(starts + ends) / 2, (ends - starts).clamp_max(grid.spacing)], dim=-1)
 
 
 @torch.no_grad()
