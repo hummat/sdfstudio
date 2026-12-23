@@ -43,7 +43,7 @@ from sdfstudio.data.dataparsers.phototourism_dataparser import (
     PhototourismDataParserConfig,
 )
 from sdfstudio.data.dataparsers.sdfstudio_dataparser import SDFStudioDataParserConfig
-from sdfstudio.engine.optimizers import AdamWOptimizerConfig, RAdamOptimizerConfig
+from sdfstudio.engine.optimizers import AdamOptimizerConfig, AdamWOptimizerConfig, RAdamOptimizerConfig
 from sdfstudio.engine.schedulers import (
     ExponentialSchedulerConfig,
     MultiStepSchedulerConfig,
@@ -885,6 +885,10 @@ method_configs["neus-grid"] = Config(
         "field_background": {
             "optimizer": AdamWOptimizerConfig(lr=1e-2, eps=1e-15, weight_decay=1e-2),
             "scheduler": NeuSSchedulerConfig(warm_up_end=500, learning_rate_alpha=0.05, max_steps=NEUS_GRID_STEPS),
+        },
+        "ppisp": {
+            "optimizer": AdamOptimizerConfig(lr=2e-3, eps=1e-15),
+            "scheduler": NeuSSchedulerConfig(warm_up_end=500, learning_rate_alpha=0.01, max_steps=NEUS_GRID_STEPS),
         },
     },
     viewer=ViewerConfig(num_rays_per_chunk=1 << 15),

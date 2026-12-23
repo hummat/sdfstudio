@@ -41,6 +41,7 @@ from sdfstudio.fields.nerfacto_field import TCNN_EXISTS as NERFACTO_TCNN_EXISTS
 from sdfstudio.fields.nerfacto_field import TCNNNerfactoField
 from sdfstudio.fields.sdf_field import SDFFieldConfig, active_hash_levels
 from sdfstudio.fields.vanilla_nerf_field import NeRFField
+from sdfstudio.model_components.lib_ppisp import PPISP
 from sdfstudio.model_components.losses import (
     LOSSES,
     S3IM,
@@ -92,6 +93,10 @@ class SurfaceModelConfig(ModelConfig):
     """Whether to randomize the background color."""
     use_average_appearance_embedding: bool = False
     """Whether to use average appearance embedding or zeros for inference."""
+    use_ppisp: bool = False
+    """Whether to learn each training photo's exposure and white balance, and the camera's response curve (PPISP,
+    https://arxiv.org/abs/2601.18336), applied to the rendered colour in training only. Renders and exports show the
+    scene at the photos' average exposure and white balance. For photos of one camera; needs a "ppisp" optimizer."""
     eikonal_loss_mult: float = 0.1
     """Eikonal loss multiplier."""
     background: Literal["masked", "photo"] = "masked"
@@ -352,6 +357,8 @@ class SurfaceModel(Model):
             self.field_background = Parameter(torch.ones(1), requires_grad=False)
 
         self.sampler_bg = LinearDisparitySampler(num_samples=self.config.num_samples_outside)
+        if self.config.use_ppisp:
+            self.ppisp = PPISP(self.num_train_data)
 
         # renderers
         background_color = (
@@ -489,6 +496,8 @@ class SurfaceModel(Model):
     def get_param_groups(self) -> dict[str, list[Parameter]]:
         param_groups = {}
         param_groups["fields"] = list(self.field.parameters())
+        if self.config.use_ppisp:
+            param_groups["ppisp"] = list(self.ppisp.parameters())
         if self.config.background_model != "none":
             param_groups["field_background"] = list(self.field_background.parameters())
         else:
@@ -610,6 +619,9 @@ class SurfaceModel(Model):
 
             # merge background color to foreground color
             rgb = rgb + bg_transmittance * rgb_bg
+
+        if self.config.use_ppisp and self.training:
+            rgb = self.ppisp(rgb, ray_bundle.camera_indices.squeeze(-1))
 
         outputs.update(
             {
@@ -748,6 +760,8 @@ class SurfaceModel(Model):
                 loss_dict["s3im_loss"] = self.s3im_loss(image, outputs["rgb"]) * self.config.s3im_loss_mult
             loss_dict.update(self.get_mask_and_prior_losses(outputs, batch))
             loss_dict.update(self.get_scheduled_curvature_loss(outputs))
+            if self.config.use_ppisp:
+                loss_dict["ppisp_reg"] = self.ppisp.regularization_loss()
 
             # intrinsic-image priors on the material outputs, only where the prediction is valid
             if self.config.iid_priors != "none" and "iid_valid" in batch:
