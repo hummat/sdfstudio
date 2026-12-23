@@ -64,8 +64,9 @@ class TextureMesh:
     """
     normal_fd_step: Optional[float] = None
     """Bake the normal map from central differences of the SDF over this fraction of the mesh's bounding-box
-    diagonal instead of the analytic gradient. The analytic gradient follows the hash grid's
-    high-frequency bumps; 0.004, about 0.2 mm on a 32 mm miniature, removes them."""
+    diagonal instead of the analytic gradient, which follows the hash grid's high-frequency bumps.
+    The differences blur relief finer than two steps: 0.001 keeps what a miniature's mesh of 10,000 to 200,000
+    faces lacks, 0.004 blurs the map more than a mesh of 50,000 faces."""
     data: Optional[Path] = None
     """Override the data path stored in config. Useful for loading configs from Docker or different machines."""
 
