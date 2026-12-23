@@ -16,6 +16,10 @@ git cliff --tag v0.9.0 -o CHANGELOG.md
 # Or preview unreleased changes
 git cliff --unreleased
 
+# Bump the version in pyproject.toml, then update the lock file: CI installs with --locked
+uv lock
+git commit -m "chore(release): 0.9.0" pyproject.toml uv.lock CHANGELOG.md
+
 # Tag and push
 git tag v0.9.0
 git push && git push --tags
