@@ -270,6 +270,7 @@ class Shape:
 
     grid: Grid
     made: float  # when
+    sent: bool = False  # a browser may ask for meshes only after the first look
     moved: float = math.inf  # how far the surface went since the one before, on average
 
 
@@ -403,7 +404,8 @@ class Preview:
         if picture is not None and picture.view != view:
             picture = self._picture = None  # the browser no longer shows it
         try:
-            if self._shape is None or (step > self._frozen.step and self._outdated(self._shape, picture)):
+            missing = self._shape is None or (client.shapes and not self._shape.sent)
+            if missing or (step > self._frozen.step and self._outdated(self._shape, picture)):
                 return self._look(client, step)
             if view is None:
                 return False
@@ -466,10 +468,10 @@ class Preview:
             return False
         self._frozen = self._frozen or Frozen(self.model)
         self._frozen.take(step)
-        last = self._shape
+        last = self._shape if self._shape is not None and self._shape.sent else None
         with self._rendering():
             grid = live_shape.evaluate(self.model, RESOLUTION)
-            self._shape = Shape(grid, time.monotonic())
+            self._shape = Shape(grid, time.monotonic(), sent=client.shapes)
             if not client.shapes:
                 return True
             place = client.camera["c2w"][3:12:4] if client.camera else _SOMEWHERE

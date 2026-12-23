@@ -192,6 +192,22 @@ def test_a_browser_from_before_the_meshes_gets_pictures_on_black(preview: Previe
     assert image[32, 48] == pytest.approx(64, abs=3) and image[2, 2] < 5
 
 
+def test_a_browser_that_asks_late_for_the_surface_gets_it_at_once(preview: Preview) -> None:
+    browser = Browser(preview.link.path, shapes=False)
+    browser.look(rev=1)
+    browser.say("credit")
+    _heard(preview, (1, 0))
+    _steps(preview, 1)
+    browser.next("field.frame")
+    browser.say("field.settings", rev=1, channel="rgb", depth=False, shapes=True)
+    browser.say("credit")
+    _heard(preview, (1, 1))
+    preview.budget._since -= 1.0  # too soon for a new look at the model
+    with preview.budget.spending():
+        preview.after_step(1)
+    assert browser.next("field.shape")[0]["step"] == 1
+
+
 def test_nothing_is_done_without_a_browser_or_a_credit(preview: Preview) -> None:
     points = preview.model.field.points
     _steps(preview, 3)
