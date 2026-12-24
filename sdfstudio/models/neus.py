@@ -64,6 +64,10 @@ SOFT_SURFACE = (
     "monocular normal priors help most (scripts/datasets/mono_priors.py), for few photos "
     "`--pipeline.model.hull-init True`."
 )
+ONE_LIGHT = (
+    "This run learns PPISP without the appearance embedding (mini-mesh: train --fixed-light), which assumes one light "
+    "fixed to the object: drop it for a turntable, flash, torch or a light that moved. "
+)
 
 
 @dataclass
@@ -277,9 +281,10 @@ class NeuSModel(SurfaceModel):
                         if s_val < FOG
                         else "softer than usual, so parts of the mesh may come out torn or dented"
                     )
+                    one_light = self.config.use_ppisp and not self.config.sdf_field.use_appearance_embedding
                     CONSOLE.log(
                         f"[bold yellow]WARNING: at step {step} the surface is {outlook} (s_val {s_val:.0f}, "
-                        f"usually above {weak:.0f}). {SOFT_SURFACE}"
+                        f"usually above {weak:.0f}). {ONE_LIGHT if one_light else ''}{SOFT_SURFACE}"
                     )
 
             callbacks.append(
