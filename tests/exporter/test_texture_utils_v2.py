@@ -1,6 +1,7 @@
 """Texture bake: RGB comes from directions the training cameras saw, and the bake's short rays need few samples."""
 
 import math
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -26,7 +27,7 @@ class OrbitColourModel(nn.Module):
     def get_outputs_for_camera_ray_bundle(self, ray_bundle: RayBundle, progress: bool = False, keys=None) -> dict:
         looks_down = ray_bundle.directions[..., 2:] < -0.2
         rgb = torch.where(looks_down, torch.tensor(SEEN), torch.tensor(UNSEEN)).expand(-1, -1, 3)
-        return {"rgb": rgb, "normal": -ray_bundle.directions}
+        return {"rgb": rgb, "normal": -ray_bundle.directions, "accumulation": torch.ones_like(rgb[..., :1])}
 
 
 class ModelOnlyPipeline(Pipeline):
@@ -58,6 +59,43 @@ def test_bake_colours_texels_from_camera_directions_orbit_above():
     assert torch.allclose(rgb[0], torch.full((3,), SEEN)), "a side the cameras saw from above bakes what they saw"
     assert torch.allclose(rgb[1], torch.full((3,), UNSEEN)), "a texel no camera faces keeps the query along the normal"
     assert torch.allclose(textures["normal"][0], normals[0]), "the normal map comes from the query along the normal"
+
+
+class HazyModel(nn.Module):
+    """A surface that lets 40% of the ray through towards a background, and nothing at all for rays at x > 0.5."""
+
+    device = torch.device("cpu")
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.config = SimpleNamespace(background_model="mlp")
+
+    def get_outputs_for_camera_ray_bundle(self, ray_bundle: RayBundle, progress: bool = False, keys=None) -> dict:
+        opacity = torch.where(ray_bundle.origins[..., :1] > 0.5, 0.0, 0.6)
+        behind = 0.0 if self.config.background_model == "none" else 0.2 * (1 - opacity)
+        colour = (0.8 * opacity).expand(-1, -1, 3)
+        return {
+            "rgb": colour + behind,
+            "diffuse": colour,
+            "roughness": 0.5 * opacity,
+            "normal": -ray_bundle.directions,
+            "accumulation": opacity,
+        }
+
+
+def test_bake_takes_colour_and_material_from_the_surface_alone():
+    model = HazyModel()
+    origins = torch.tensor([[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]])
+    normals = torch.tensor([[[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]]])
+
+    textures = query_nerf_textures(
+        ModelOnlyPipeline(model), origins, normals, torch.ones(1, 2, dtype=torch.bool), torch.zeros(1, 3), num_cameras=0
+    )
+
+    for key, value in (("rgb", 0.8), ("diffuse", 0.8), ("roughness", 0.5)):
+        assert torch.allclose(textures[key][0, 0], torch.tensor(value)), f"{key} is the surface's, not thinned by haze"
+    assert torch.allclose(textures["rgb"][0, 1], torch.tensor(0.2)), "a ray that hits nothing shows what lies behind"
+    assert model.config.background_model == "mlp", "later renders have their background"
 
 
 @pytest.mark.parametrize(
@@ -108,10 +146,14 @@ def test_bake_matches_the_models_own_sampling_on_a_soft_surface(config_class, mo
     collider, model.collider = model.collider, None
     reference = model.get_outputs_for_camera_ray_bundle(rays)
     model.collider = collider
+    for key in ("diffuse", "roughness", "metallic"):
+        reference[key] = reference[key] / reference["accumulation"]
 
     def render_setup():
         sampler = getattr(model, "proposal_sampler", None) or model.sampler
-        return sampler, model.collider, model.config.eval_num_rays_per_chunk, model.config.background_model
+        config = model.config
+        colour = model.renderer_rgb.background_color
+        return sampler, model.collider, config.eval_num_rays_per_chunk, config.background_model, id(colour)
 
     before = render_setup()
 

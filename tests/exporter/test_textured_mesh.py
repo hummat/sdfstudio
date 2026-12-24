@@ -29,7 +29,8 @@ class TiltedModel(nn.Module):
 
     def get_outputs_for_camera_ray_bundle(self, ray_bundle, progress=False, keys=None):
         count = ray_bundle.origins.shape[1]
-        return {"rgb": torch.full((1, count, 3), 0.5), "normal": TILT.expand(1, count, 3)}
+        rgb = torch.full((1, count, 3), 0.5)
+        return {"rgb": rgb, "normal": TILT.expand(1, count, 3), "accumulation": torch.ones(1, count, 1)}
 
 
 class RippledModel(TiltedModel):
@@ -52,7 +53,8 @@ class RippledModel(TiltedModel):
     def get_outputs_for_camera_ray_bundle(self, ray_bundle, progress=False, keys=None):
         start, along = ray_bundle.origins[0], ray_bundle.directions[0]
         x = start[:, 0] - start[:, 2] / along[:, 2] * along[:, 0]  # where the ray meets the plane of the mesh
-        return {"rgb": torch.full((1, len(x), 3), 0.5), "normal": self.normals(x, self.step)[None]}
+        outputs = super().get_outputs_for_camera_ray_bundle(ray_bundle)
+        return {**outputs, "normal": self.normals(x, self.step)[None]}
 
 
 class SoftModel(TiltedModel):

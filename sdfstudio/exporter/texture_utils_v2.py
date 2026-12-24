@@ -573,6 +573,10 @@ BAKE_SAMPLES = 32
 """Samples on each of the bake's rays. On a real scan at 5,000 steps, the softest surfaces the bake meets, maps from
 32 samples differ from the camera rays' sampling by 0.3 to 0.7 of 255 on average; 16 samples differ by up to 1.6."""
 
+MIN_OPACITY = 0.1
+"""Least opacity a bake ray gathers for its colour and material to be taken as the surface's. Below it the ray all but
+misses, and the texel keeps the render with the background behind it."""
+
 
 class _EvenSampler(Sampler):
     """Stands in for a surface model's ray sampler during the bake: evenly spaced samples, without the SDF or
@@ -606,12 +610,6 @@ def _short_ray_sampling(model) -> Iterator[None]:
         yield
         return
     sampler, collider, chunk = getattr(model, name), model.collider, model.config.eval_num_rays_per_chunk
-    background = model.config.background_model
-    # neus-facto mixes its background field into the samples outside the unit sphere. The bake's rays lie at the
-    # surface inside it, so there that pass would take half the time and change nothing. (With the background
-    # behind the object's box, neus-facto renders it apart, and the colour needs it.)
-    if getattr(model, "background_past_box", None) is False:
-        model.config.background_model = "none"
     setattr(model, name, _EvenSampler(proposal=name == "proposal_sampler"))
     model.collider = None
     model.config.eval_num_rays_per_chunk = chunk * max(1, camera_samples // BAKE_SAMPLES)
@@ -621,7 +619,26 @@ def _short_ray_sampling(model) -> Iterator[None]:
         setattr(model, name, sampler)
         model.collider = collider
         model.config.eval_num_rays_per_chunk = chunk
-        model.config.background_model = background
+
+
+@contextmanager
+def _surface_only(model) -> Iterator[None]:
+    """A surface model renders its object alone: no background network behind it and no background colour, so a
+    ray's colour and material are the sums over the surface's samples, which divided by the ray's opacity are the
+    surface's own. It also saves the background network's passes."""
+    background = getattr(getattr(model, "config", None), "background_model", None)
+    renderer = getattr(model, "renderer_rgb", None)
+    if background is not None:
+        model.config.background_model = "none"
+    if renderer is not None:
+        colour, renderer.background_color = renderer.background_color, torch.zeros(3)
+    try:
+        yield
+    finally:
+        if background is not None:
+            model.config.background_model = background
+        if renderer is not None:
+            renderer.background_color = colour
 
 
 def query_nerf_textures(
@@ -680,31 +697,57 @@ def query_nerf_textures(
 
     material_keys = ("normal", "diffuse", "specular", "roughness", "metallic")
 
-    def render(directions: Tensor, keys: tuple[str, ...]) -> dict[str, Tensor]:
-        # Rays start half a ray length outside the surface; a (1, N) "image" the model chunks internally.
+    def trace(origins: Tensor, directions: Tensor, keys: tuple[str, ...]) -> dict[str, Tensor]:
+        # Rays start half a ray length outside the surface; a (1, M) "image" the model chunks internally.
+        count = len(origins)
         ray_bundle = RayBundle(
-            origins=(flat_surface_origins - 0.5 * ray_length * directions).unsqueeze(0),
+            origins=(origins - 0.5 * ray_length * directions).unsqueeze(0),
             directions=directions.unsqueeze(0),
-            pixel_area=torch.ones(1, N, 1, device=device),
-            camera_indices=torch.full((1, N, 1), int(camera_index), device=device, dtype=torch.long),
-            directions_norm=torch.ones(1, N, 1, device=device),
-            nears=torch.zeros(1, N, 1, device=device),
-            fars=torch.full((1, N, 1), ray_length, device=device),
+            pixel_area=torch.ones(1, count, 1, device=device),
+            camera_indices=torch.full((1, count, 1), int(camera_index), device=device, dtype=torch.long),
+            directions_norm=torch.ones(1, count, 1, device=device),
+            nears=torch.zeros(1, count, 1, device=device),
+            fars=torch.full((1, count, 1), ray_length, device=device),
         )
-        return pipeline.model.get_outputs_for_camera_ray_bundle(ray_bundle, progress=True, keys=keys)
+        outputs = pipeline.model.get_outputs_for_camera_ray_bundle(ray_bundle, progress=True, keys=keys)
+        return {key: value.reshape(count, -1).to(device) for key, value in outputs.items()}
+
+    def render(directions: Tensor, keys: tuple[str, ...]) -> dict[str, Tensor]:
+        """The surface's own colour and material along the rays; normals as the model composites them."""
+        divided = tuple(key for key in keys if key != "normal")
+        with _surface_only(pipeline.model):
+            outputs = trace(flat_surface_origins, directions, (*keys, "accumulation") if divided else keys)
+        if not divided:
+            return outputs
+        # A soft surface lets part of the ray through, which would darken the sums by the opacity it lacks.
+        opacity = outputs.pop("accumulation")
+        for key in divided:
+            if key in outputs:
+                outputs[key] = outputs[key] / opacity.clamp_min(MIN_OPACITY)
+        thin = opacity[:, 0] < MIN_OPACITY
+        CONSOLE.print(
+            f"Opacity of the rays: mean {opacity.mean():.3f}, below 0.98 for "
+            f"{(opacity < 0.98).float().mean():.1%}, below {MIN_OPACITY} for {int(thin.sum())}"
+        )
+        if thin.any():
+            behind = trace(flat_surface_origins[thin], directions[thin], divided)
+            for key in divided:
+                if key in outputs:
+                    outputs[key][thin] = behind[key]
+        return outputs
 
     with torch.no_grad(), _short_ray_sampling(pipeline.model):
         CONSOLE.print(f"Querying NeRF along the normal: {N} valid texels")
         outputs = render(-flat_surface_normals, ("rgb", *material_keys))
-        rgb = outputs["rgb"].reshape(N, 3).to(device)
-        other_outputs = {key: outputs[key].reshape(N, -1) for key in material_keys if key in outputs}
+        rgb = outputs["rgb"]
+        other_outputs = {key: outputs[key] for key in material_keys if key in outputs}
         if normal_fd_step is not None and "normal" in other_outputs:
             field = pipeline.model.field
             analytic, delta = field.config.use_numerical_gradients, field.numerical_gradients_delta
             field.config.use_numerical_gradients = True
             field.set_numerical_gradients_delta(normal_fd_step)
             CONSOLE.print(f"Querying finite-difference normals along the normal, step {normal_fd_step:.5f}")
-            other_outputs["normal"] = render(-flat_surface_normals, ("normal",))["normal"].reshape(N, -1)
+            other_outputs["normal"] = render(-flat_surface_normals, ("normal",))["normal"]
             field.config.use_numerical_gradients = analytic
             field.set_numerical_gradients_delta(delta)
 
@@ -716,7 +759,7 @@ def query_nerf_textures(
             weighted_rgb = torch.zeros_like(rgb)
             for k in range(directions.shape[1]):
                 CONSOLE.print(f"[cyan]Rendering from the camera ranked {k + 1}/{directions.shape[1]} per texel")
-                seen_rgb = render(directions[:, k], ("rgb",))["rgb"].reshape(N, 3).to(device)
+                seen_rgb = render(directions[:, k], ("rgb",))["rgb"]
                 weighted_rgb += weights[:, k : k + 1] * seen_rgb
             total_weight = weights.sum(dim=1, keepdim=True)
             seen = total_weight[:, 0] > 0
