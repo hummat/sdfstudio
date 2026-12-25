@@ -103,6 +103,7 @@ class BakedSDFFactoModel(VolSDFModel):
     """
 
     config: BakedSDFModelConfig
+    supports_ppisp = False
 
     def populate_modules(self):
         """Set the fields and modules."""

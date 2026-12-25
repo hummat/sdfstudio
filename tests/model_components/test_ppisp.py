@@ -1,6 +1,17 @@
+import pytest
 import torch
 
+from sdfstudio.data.scene_box import SceneBox
 from sdfstudio.model_components.lib_ppisp import PPISP
+from sdfstudio.models.bakedangelo import BakedAngeloModelConfig
+from sdfstudio.models.bakedsdf import BakedSDFModelConfig
+
+
+@pytest.mark.parametrize("config_class", [BakedSDFModelConfig, BakedAngeloModelConfig])
+def test_a_model_that_would_not_train_ppisp_refuses_it(config_class):
+    scene_box = SceneBox(aabb=torch.tensor([[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]]))
+    with pytest.raises(ValueError, match="use_ppisp"):
+        config_class(use_ppisp=True).setup(scene_box=scene_box, num_train_data=1, device="cpu")
 
 
 def test_recovers_exposures_and_white_balance_around_the_average_photo():

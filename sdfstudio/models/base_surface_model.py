@@ -236,10 +236,14 @@ class SurfaceModel(Model):
     delta_scale: float = 4.0
     delta_min_cells: float = 0.25
     curvature_min_cells: float = 0.1
+    # False in models whose own parameter groups and losses leave PPISP untrained
+    supports_ppisp: bool = True
 
     def populate_modules(self):
         """Set the fields and modules."""
         super().populate_modules()
+        if self.config.use_ppisp and not self.supports_ppisp:
+            raise ValueError(f"`use_ppisp`: {type(self).__name__} does not train PPISP; use neus-facto or neus-grid.")
         if self.config.background == "photo" and self.config.background_model == "none":
             raise ValueError('`background="photo"` needs a background model.')
         appearance = self.config.sdf_field.appearance
