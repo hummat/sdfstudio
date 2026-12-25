@@ -32,11 +32,12 @@ import numpy as np
 import torch
 import trimesh  # type: ignore
 from rich.console import Console
-from torch import Tensor
+from torch import Tensor, nn
 
-from sdfstudio.cameras.rays import RayBundle
+from sdfstudio.cameras.rays import RayBundle, RaySamples
 from sdfstudio.exporter.exporter_utils import Mesh
 from sdfstudio.exporter.uv_unwrap import unwrap
+from sdfstudio.field_components.field_heads import FieldHeadNames
 from sdfstudio.model_components.ray_samplers import (
     NeuSSampler,
     ProposalNetworkSampler,
@@ -621,22 +622,33 @@ def _short_ray_sampling(model) -> Iterator[None]:
         model.config.eval_num_rays_per_chunk = chunk
 
 
+class _EmptyField(nn.Module):
+    """Stands in for a surface model's background network during the bake: nothing anywhere. A model that merges
+    its background into the object's samples then still leaves those outside the foreground sphere empty, as in
+    training, where the SDF's opacity and colour never counted there."""
+
+    def forward(self, ray_samples: RaySamples) -> dict:
+        empty = torch.zeros_like(ray_samples.frustums.starts)
+        return {FieldHeadNames.DENSITY: empty, FieldHeadNames.RGB: empty.expand(*empty.shape[:-1], 3)}
+
+
 @contextmanager
 def _surface_only(model) -> Iterator[None]:
-    """A surface model renders its object alone: no background network behind it and no background colour, so a
-    ray's colour and material are the sums over the surface's samples, which divided by the ray's opacity are the
+    """A surface model renders its object alone: an empty field behind it and no background colour, so a ray's
+    colour and material are the sums over the surface's samples, which divided by the ray's opacity are the
     surface's own. It also saves the background network's passes."""
-    background = getattr(getattr(model, "config", None), "background_model", None)
+    # without a background model the attribute is a dummy parameter, not a module
+    background = getattr(model, "field_background", None)
     renderer = getattr(model, "renderer_rgb", None)
-    if background is not None:
-        model.config.background_model = "none"
+    if isinstance(background, nn.Module):
+        model.field_background = _EmptyField()
     if renderer is not None:
         colour, renderer.background_color = renderer.background_color, torch.zeros(3)
     try:
         yield
     finally:
-        if background is not None:
-            model.config.background_model = background
+        if isinstance(background, nn.Module):
+            model.field_background = background
         if renderer is not None:
             renderer.background_color = colour
 
@@ -750,6 +762,10 @@ def query_nerf_textures(
             other_outputs["normal"] = render(-flat_surface_normals, ("normal",))["normal"]
             field.config.use_numerical_gradients = analytic
             field.set_numerical_gradients_delta(delta)
+        if "normal" in other_outputs:
+            # a ray wholly outside the foreground sphere gathers no normal at all: the mesh's own then
+            normal = other_outputs["normal"]
+            other_outputs["normal"] = torch.where(normal.norm(dim=-1, keepdim=True) == 0, flat_surface_normals, normal)
 
         if num_cameras > 0:
             directions, cosines = select_camera_directions(

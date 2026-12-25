@@ -1,7 +1,6 @@
 """Texture bake: RGB comes from directions the training cameras saw, and the bake's short rays need few samples."""
 
 import math
-from types import SimpleNamespace
 
 import pytest
 import torch
@@ -10,6 +9,7 @@ from torch import nn
 from sdfstudio.cameras.rays import RayBundle
 from sdfstudio.data.scene_box import SceneBox
 from sdfstudio.exporter.texture_utils_v2 import query_nerf_textures
+from sdfstudio.field_components.field_heads import FieldHeadNames
 from sdfstudio.fields.sdf_field import SDFFieldConfig
 from sdfstudio.models.neus import NeuSModel, NeuSModelConfig
 from sdfstudio.models.neus_facto import NeuSFactoModel, NeuSFactoModelConfig
@@ -68,11 +68,11 @@ class HazyModel(nn.Module):
 
     def __init__(self) -> None:
         super().__init__()
-        self.config = SimpleNamespace(background_model="mlp")
+        self.field_background = nn.Identity()  # stands for the background network
 
     def get_outputs_for_camera_ray_bundle(self, ray_bundle: RayBundle, progress: bool = False, keys=None) -> dict:
         opacity = torch.where(ray_bundle.origins[..., :1] > 0.5, 0.0, 0.6)
-        behind = 0.0 if self.config.background_model == "none" else 0.2 * (1 - opacity)
+        behind = 0.2 * (1 - opacity) if isinstance(self.field_background, nn.Identity) else 0.0
         colour = (0.8 * opacity).expand(-1, -1, 3)
         return {
             "rgb": colour + behind,
@@ -95,7 +95,37 @@ def test_bake_takes_colour_and_material_from_the_surface_alone():
     for key, value in (("rgb", 0.8), ("diffuse", 0.8), ("roughness", 0.5)):
         assert torch.allclose(textures[key][0, 0], torch.tensor(value)), f"{key} is the surface's, not thinned by haze"
     assert torch.allclose(textures["rgb"][0, 1], torch.tensor(0.2)), "a ray that hits nothing shows what lies behind"
-    assert model.config.background_model == "mlp", "later renders have their background"
+    assert isinstance(model.field_background, nn.Identity), "later renders have their background"
+
+
+def test_bake_keeps_the_foreground_boundary_of_a_merged_background():
+    # neus-facto merges the background into the samples outside the unit sphere, so the SDF there was never
+    # seen; the extraction cube reaches out there. The surface here, a sphere of radius 1.2, lies outside.
+    torch.manual_seed(0)
+    field = SDFFieldConfig(num_layers=2, hidden_dim=32, num_layers_color=2, hidden_dim_color=32, bias=1.2)
+    field.inside_outside = False
+    scene_box = SceneBox(aabb=torch.tensor([[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]]))
+    model = NeuSFactoModel(
+        config=NeuSFactoModelConfig(sdf_field=field, background_model="mlp"),
+        scene_box=scene_box,
+        num_train_data=1,
+        device="cpu",
+    ).eval()
+    normals = torch.full((1, 1, 3), 3**-0.5)
+    origins = 1.2 * normals
+
+    def background(ray_samples):
+        ones = torch.ones_like(ray_samples.frustums.starts)
+        return {FieldHeadNames.DENSITY: 1e3 * ones, FieldHeadNames.RGB: 0.25 * ones.expand(*ones.shape[:-1], 3)}
+
+    model.field_background.forward = background
+
+    textures = query_nerf_textures(
+        ModelOnlyPipeline(model), origins, normals, torch.ones(1, 1, dtype=torch.bool), torch.zeros(1, 3), num_cameras=0
+    )
+
+    assert torch.allclose(textures["rgb"][0, 0], torch.tensor(0.25), atol=1e-3), "the SDF coloured a texel out there"
+    assert torch.allclose(textures["normal"][0, 0], normals[0, 0]), "a texel out there keeps the mesh's normal"
 
 
 @pytest.mark.parametrize(
