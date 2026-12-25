@@ -667,6 +667,11 @@ under a tilted sheet, IoU 0.08) and c3po lost geometry (F@0.1 visible 0.418 vs 0
 
 ## Hull Start
 
+``--pipeline.model.stop-on-fog True`` (default False) ends a training whose surface is still a soft fog at step 2000,
+where the warning appears (hash-grid NeuS with ``anneal-end`` of at most 5000), with exit code 86 and without saving.
+A script can then start it again with ``hull-init``, as mini-mesh does: a surface that is fog that late tends to stay
+one.
+
 ``--pipeline.model.hull-init True`` (default False) on ``neus-grid``, ``neus`` and ``neus-facto``, with
 ``hull-mask-tolerance`` (0.1) and ``hull-hold-steps`` (0). Needs ``fg_mask`` in the data and
 ``sdf-field.inside-outside False``. Before the first step the model carves the object's visual hull from the training

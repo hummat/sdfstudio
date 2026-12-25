@@ -19,6 +19,7 @@ Implementation of NeuS.
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import dataclass, field
 
 import torch
@@ -64,6 +65,8 @@ SOFT_SURFACE = (
     "monocular normal priors help most (scripts/datasets/mono_priors.py), for few photos "
     "`--pipeline.model.hull-init True`."
 )
+FOG_EXIT_CODE = 86
+"""Exit code of a training that `stop_on_fog` ended."""
 ONE_LIGHT = (
     "This run learns PPISP without the appearance embedding (mini-mesh: train --fixed-light), which assumes one light "
     "fixed to the object: drop it for a turntable, flash, torch or a light that moved. "
@@ -89,6 +92,10 @@ class NeuSModelConfig(SurfaceModelConfig):
     """Distortion loss multiplier (Mip-NeRF 360 style, single-level)."""
     anneal_end: int = 50000
     """Number of iterations for NeuS cos-anneal schedule. Set to 0 to disable (NeuS2-style)."""
+    stop_on_fog: bool = False
+    """End the training with exit code 86 (`FOG_EXIT_CODE`) instead of only warning when the surface is still a soft fog
+    at step 2000, so that a caller can start it again with `hull_init`. Nothing is saved on the way out. Acts only where
+    the warning does: hash-grid features with `anneal_end` from 1 to 5000."""
     hull_init: bool = False
     """Start the SDF from the object's visual hull instead of the sphere: before the first step, carve the hull from
     the training images' `fg_mask` and fit the SDF to its signed distance. The hull only sets the start; no loss
@@ -286,6 +293,9 @@ class NeuSModel(SurfaceModel):
                         f"[bold yellow]WARNING: at step {step} the surface is {outlook} (s_val {s_val:.0f}, "
                         f"usually above {weak:.0f}). {ONE_LIGHT if one_light else ''}{SOFT_SURFACE}"
                     )
+                if s_val < FOG and self.config.stop_on_fog:
+                    CONSOLE.log(f"Ending the training (stop_on_fog), exit code {FOG_EXIT_CODE}")
+                    sys.exit(FOG_EXIT_CODE)
 
             callbacks.append(
                 TrainingCallback(

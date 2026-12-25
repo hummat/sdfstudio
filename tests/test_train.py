@@ -14,10 +14,11 @@ from pathlib import Path
 import pytest
 import torch
 
-from scripts.train import train_loop
+from scripts.train import launch, train_loop
 from sdfstudio.configs.base_config import Config
 from sdfstudio.configs.method_configs import method_configs
 from sdfstudio.data.dataparsers.blender_dataparser import BlenderDataParserConfig
+from sdfstudio.models import neus
 from sdfstudio.utils import writer
 
 TCNN_EXISTS = importlib.util.find_spec("tinycudann") is not None
@@ -134,6 +135,26 @@ def test_train_pbr_occlusion():
         config.experiment_name = "pytest-pbr"
         config.timestamp = "test"
         run_train(config)
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@torch.amp.autocast("cuda", enabled=False)
+def test_stop_on_fog_ends_the_training_without_saving(monkeypatch, tmp_path):
+    """An untrained surface is fog: with stop_on_fog the run ends with FOG_EXIT_CODE before its first checkpoint."""
+    monkeypatch.setattr(neus, "SHARPNESS_STEP", 1)
+    config = set_reduced_config(copy.deepcopy(method_configs["neus-grid"]))
+    config.machine.num_gpus = 0
+    config.pipeline.model.stop_on_fog = True
+    config.output_dir = tmp_path
+    config.experiment_name = "pytest-fog"
+    config.timestamp = "test"
+    writer.EVENT_WRITERS.clear()
+
+    with pytest.raises(SystemExit) as stopped:
+        launch(train_loop, num_gpus_per_machine=0, config=config)
+
+    assert stopped.value.code == neus.FOG_EXIT_CODE
+    assert not list(tmp_path.rglob("*.ckpt"))
 
 
 if __name__ == "__main__":

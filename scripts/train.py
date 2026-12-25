@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import random
 import socket
+import sys
 import traceback
 from collections.abc import Callable
 from datetime import timedelta
@@ -51,6 +52,7 @@ from sdfstudio.configs.config_utils import convert_markup_to_ansi
 from sdfstudio.configs.migration import load_config
 from sdfstudio.configs.method_configs import AnnotatedBaseConfigUnion
 from sdfstudio.engine.trainer import Trainer
+from sdfstudio.models.neus import FOG_EXIT_CODE
 from sdfstudio.utils import comms, profiler
 
 CONSOLE = Console(width=120)
@@ -216,6 +218,11 @@ def launch(
                     process.terminate()
                 process.join()
                 CONSOLE.log(f"Process {i} finished.")
+        except mp.ProcessExitedException as error:
+            # A worker that `stop_on_fog` ended: pass its exit code on instead of failing with 1.
+            if error.exit_code != FOG_EXIT_CODE:
+                raise
+            sys.exit(FOG_EXIT_CODE)
         finally:
             profiler.flush_profiler(config.logging)
 
