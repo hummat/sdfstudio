@@ -56,6 +56,16 @@ def test_a_hash_level_feeds_the_sdf_network_from_its_step_on() -> None:
     assert not torch.allclose(sdf_at(200, False), sdf_at(200, True)), "a switched-on level fed nothing"
 
 
+def test_an_untrained_appearance_embedding_colours_nothing_in_exports() -> None:
+    field = make_field()  # use_appearance_embedding is off: training fed the colour network zeros
+    field.use_average_appearance_embedding = True
+    camera_indices = torch.zeros(4, dtype=torch.long)
+
+    for training in (True, False):
+        field.train(training)
+        assert not field.get_appearance_embedding(camera_indices, camera_indices.shape).any()
+
+
 def test_a_checkpoint_keeps_the_hash_levels_its_run_trained() -> None:
     trained = make_field()
     trained.save_hash_level_mask(LEVEL_INIT)

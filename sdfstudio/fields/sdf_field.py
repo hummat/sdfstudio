@@ -637,13 +637,14 @@ class SDFField(Field):
     def get_appearance_embedding(self, camera_indices: TensorType, batch_shape: torch.Size) -> TensorType:
         """Per-image appearance code.
 
-        Training: the image's code, shaped like `camera_indices` (zeros unless `use_appearance_embedding`).
+        Zeros unless `use_appearance_embedding`: the codes are then never trained.
+        Training: the image's code, shaped like `camera_indices`.
         Eval: the mean code if `use_average_appearance_embedding`, else zeros, shaped `batch_shape`.
         """
         if self.training:
             embedded = self.embedding_appearance(camera_indices)
             return embedded if self.config.use_appearance_embedding else torch.zeros_like(embedded)
-        if self.use_average_appearance_embedding:
+        if self.config.use_appearance_embedding and self.use_average_appearance_embedding:
             return torch.ones((*batch_shape, 1), device=camera_indices.device) * self.embedding_appearance.mean(dim=0)
         return torch.zeros((*batch_shape, self.config.appearance_embedding_dim), device=camera_indices.device)
 
