@@ -13,9 +13,9 @@
 # limitations under the License.
 
 """
-Texture utils v2 - Improved texture export with GPU rasterization and multi-view support.
+Texture utils v2 - Improved texture export with its own UV rasterizer and multi-view support.
 
-Path A: GPU rasterization (nvdiffrast) + fast mesh I/O (trimesh) + RGB from training-camera directions
+Path A: UV rasterization in PyTorch + fast mesh I/O (trimesh) + RGB from training-camera directions
 Path B: Render-and-reproject using synthetic NeRF views
 """
 
@@ -45,96 +45,29 @@ from sdfstudio.model_components.ray_samplers import (
     UniformSampler,
 )
 from sdfstudio.pipelines.base_pipeline import Pipeline
-from sdfstudio.utils.rich_utils import get_progress
-
-# Optional nvdiffrast import
-try:
-    import nvdiffrast.torch as dr  # type: ignore
-
-    NVDIFFRAST_AVAILABLE = True
-except ImportError:
-    NVDIFFRAST_AVAILABLE = False
-    dr = None  # type: ignore
 
 CONSOLE = Console(width=120)
 
 
 # =============================================================================
-# Path A: GPU Rasterization + Fast I/O + Multi-direction Averaging
+# Path A: UV Rasterization + Fast I/O + Multi-direction Averaging
 # =============================================================================
 
 
-def rasterize_uv_gpu(
-    uv_coords: Tensor,
-    faces: Tensor,
-    texture_size: int,
-    device: torch.device,
-) -> tuple[Tensor, Tensor, Tensor]:
-    """Rasterize UV coordinates to get per-pixel triangle IDs and barycentric coords.
+SUBPIXELS = 16
+"""Positions per texel side that the coverage test snaps the UV vertices to, as graphics hardware does."""
 
-    Uses nvdiffrast for GPU-accelerated rasterization.
-
-    Args:
-        uv_coords: UV coordinates per vertex (num_verts, 2) in [0, 1]
-        faces: Face indices (num_faces, 3)
-        texture_size: Output texture resolution (square)
-        device: Torch device
-
-    Returns:
-        triangle_ids: (H, W) tensor of triangle indices (-1 for empty pixels)
-        bary_coords: (H, W, 3) tensor of barycentric coordinates
-        rast_out: (1, H, W, 4) raw raster output from nvdiffrast
-    """
-    if not NVDIFFRAST_AVAILABLE:
-        raise RuntimeError("nvdiffrast not available, use rasterize_uv_cpu instead")
-
-    # Convert UVs to clip space [-1, 1] for nvdiffrast
-    # UV (0,0) is bottom-left, clip space (-1,-1) is bottom-left
-    clip_coords = uv_coords * 2.0 - 1.0
-
-    # Add z=0 and w=1 for homogeneous coordinates
-    vertices_clip = (
-        torch.cat(
-            [
-                clip_coords,
-                torch.zeros_like(clip_coords[..., :1]),
-                torch.ones_like(clip_coords[..., :1]),
-            ],
-            dim=-1,
-        )
-        .unsqueeze(0)
-        .contiguous()
-    )  # (1, V, 4)
-
-    faces_int = faces.int().contiguous()  # nvdiffrast needs int32
-
-    # Create rasterization context
-    assert dr is not None, "nvdiffrast is required for GPU rasterization"
-    glctx = dr.RasterizeCudaContext() if device.type == "cuda" else dr.RasterizeGLContext()
-
-    # Rasterize
-    rast_out, _ = dr.rasterize(glctx, vertices_clip, faces_int, resolution=[texture_size, texture_size])
-
-    # rast_out is (1, H, W, 4): [u, v, z, triangle_id]
-    # triangle_id is 1-indexed (0 means no triangle)
-    triangle_ids = rast_out[0, :, :, 3].long() - 1  # Convert to 0-indexed, -1 for empty
-
-    # Barycentric coordinates from u, v
-    # nvdiffrast outputs (u, v) where w = 1 - u - v
-    u = rast_out[0, :, :, 0]
-    v = rast_out[0, :, :, 1]
-    w = 1.0 - u - v
-    bary_coords = torch.stack([w, u, v], dim=-1)  # (H, W, 3)
-
-    return triangle_ids, bary_coords, rast_out
+RASTER_BATCH = 1 << 21
+"""Texels tested or filled at once, which bounds the memory the rasterizer takes beside its result."""
 
 
-def rasterize_uv_cpu(
-    uv_coords: Tensor,
-    faces: Tensor,
-    texture_size: int,
-) -> tuple[Tensor, Tensor, None]:
-    """CPU fallback for UV rasterization using vectorized operations.
+def rasterize_uv(uv_coords: Tensor, faces: Tensor, texture_size: int) -> tuple[Tensor, Tensor]:
+    """Which triangle covers each texel's centre in the UV atlas, and where in it.
+
+    Texel (row, column) has its centre at UV ((column + 0.5) / size, (row + 0.5) / size). A triangle covers it when
+    the centre lies inside the triangle with its vertices snapped to 1/SUBPIXELS of a texel. A centre on an edge
+    belongs to the triangle that this is a top or left edge of, so of two triangles that share an edge exactly one
+    takes it. Where triangles overlap, the lowest face index wins.
 
     Args:
         uv_coords: UV coordinates per vertex (num_verts, 2) in [0, 1]
@@ -142,138 +75,71 @@ def rasterize_uv_cpu(
         texture_size: Output texture resolution (square)
 
     Returns:
-        triangle_ids: (H, W) tensor of triangle indices (-1 for empty pixels)
-        bary_coords: (H, W, 3) tensor of barycentric coordinates
-        rast_out: Always None (API parity with rasterize_uv_gpu)
+        triangle_ids: (H, W) tensor of triangle indices (-1 for empty texels)
+        bary_coords: (H, W, 3) barycentric weights of the face's vertices at the texel centre, from the unsnapped
+            vertices and clamped to the triangle; zero for empty texels
     """
-    device = uv_coords.device
-    H = W = texture_size
-    num_faces = faces.shape[0]
+    size, num_faces = texture_size, faces.shape[0]
+    corners = uv_coords[faces].double() * size  # (F, 3, 2) in texels
+    snapped = torch.round(corners * SUBPIXELS).long()
+    first_edge, second_edge = snapped[:, 1] - snapped[:, 0], snapped[:, 2] - snapped[:, 0]
+    area = first_edge[:, 0] * second_edge[:, 1] - first_edge[:, 1] * second_edge[:, 0]
+    # counter-clockwise for the test, whatever a chart's winding
+    snapped = torch.where((area < 0)[:, None, None], snapped[:, [0, 2, 1]], snapped)
+    edges = snapped.roll(-1, dims=1) - snapped  # (F, 3, 2)
+    top_left = (edges[..., 1] < 0) | ((edges[..., 1] == 0) & (edges[..., 0] < 0))
+    least = (~top_left).long()  # the edge function a centre needs: 0 on a top or left edge, else 1
 
-    # Create pixel grid - pixel centers
-    px_size = 1.0 / texture_size
-    u_coords = torch.linspace(px_size / 2, 1 - px_size / 2, W, device=device)
-    v_coords = torch.linspace(px_size / 2, 1 - px_size / 2, H, device=device)
-    grid_u, grid_v = torch.meshgrid(u_coords, v_coords, indexing="xy")
-    pixel_uvs = torch.stack([grid_u, grid_v], dim=-1)  # (H, W, 2)
+    # the texels whose centres lie in each triangle's bounding box
+    half = SUBPIXELS // 2
+    low = ((snapped.amin(dim=1) + half - 1) // SUBPIXELS).clamp(0, size)
+    high = ((snapped.amax(dim=1) - half) // SUBPIXELS).clamp(-1, size - 1)
+    width = (high - low + 1).clamp_min(0)
+    counts = width[:, 0] * width[:, 1] * (area != 0)
+    ends = counts.cumsum(0)
 
-    # Get triangle UVs
-    tri_uvs = uv_coords[faces]  # (F, 3, 2)
+    ids = torch.full((size * size,), num_faces, dtype=torch.long, device=faces.device)
+    start = 0
+    while start < num_faces:
+        done = int(ends[start - 1]) if start else 0
+        # as many whole triangles as the batch holds, at least one
+        stop = max(start + 1, int(torch.searchsorted(ends, done + RASTER_BATCH, right=True)))
+        batch = counts[start:stop]
+        face = torch.arange(start, stop, device=faces.device).repeat_interleave(batch)
+        index = torch.arange(face.shape[0], device=faces.device)
+        index -= (ends[start:stop] - batch - done).repeat_interleave(batch)
+        column = low[face, 0] + index % width[face, 0]
+        row = low[face, 1] + index // width[face, 0]
+        offset = torch.stack([column, row], dim=-1)[:, None] * SUBPIXELS + half - snapped[face]
+        edge = edges[face]
+        inside = (edge[..., 0] * offset[..., 1] - edge[..., 1] * offset[..., 0] >= least[face]).all(dim=-1)
+        ids.scatter_reduce_(0, (row * size + column)[inside], face[inside], reduce="amin")
+        start = stop
 
-    # Initialize outputs
-    triangle_ids = torch.full((H, W), -1, dtype=torch.long, device=device)
-    bary_coords = torch.zeros((H, W, 3), dtype=torch.float32, device=device)
-    min_dist = torch.full((H, W), float("inf"), device=device)
+    covered = (ids < num_faces).nonzero().squeeze(1)
+    ids[ids == num_faces] = -1
+    bary = torch.zeros((size * size, 3), dtype=torch.float32, device=faces.device)
+    for texels in covered.split(RASTER_BATCH):
+        centre = torch.stack([texels % size, texels // size], dim=-1).double() + 0.5
+        to_corner = corners[ids[texels]] - centre[:, None]  # (N, 3, 2)
+        following, last = to_corner.roll(-1, dims=1), to_corner.roll(-2, dims=1)
+        weights = following[..., 0] * last[..., 1] - following[..., 1] * last[..., 0]
+        total = weights.sum(dim=-1, keepdim=True)
+        weights = (weights / torch.where(total == 0, torch.ones_like(total), total))[:, :2].clamp(0, 1)
+        weights /= weights.sum(dim=-1, keepdim=True).clamp_min(1)
+        bary[texels] = torch.cat([weights, 1 - weights.sum(dim=-1, keepdim=True)], dim=-1).float()
 
-    # Flatten pixel UVs for broadcasting: (1, H*W, 2)
-    p = pixel_uvs.reshape(1, -1, 2)
-    pixel_arange = torch.arange(H * W, device=device)
+    return ids.view(size, size), bary.view(size, size, 3)
 
-    # Process faces in chunks to avoid OOM
-    # Adaptive chunk size based on texture resolution
-    chunk_size = max(1, 100000 // (H * W // 1000 + 1))
 
-    progress = get_progress("Rasterizing UVs (CPU)")
-    with progress:
-        for start in progress.track(range(0, num_faces, chunk_size)):
-            end = min(start + chunk_size, num_faces)
-
-            # Get UVs for this chunk: (chunk, 3, 2)
-            v0 = tri_uvs[start:end, 0:1, :]  # (chunk, 1, 2)
-            v1 = tri_uvs[start:end, 1:2, :]
-            v2 = tri_uvs[start:end, 2:3, :]
-
-            # Compute barycentric coordinates using the standard method:
-            # Given point P and triangle (V0, V1, V2), solve:
-            #   P = u*V0 + v*V1 + w*V2, where u + v + w = 1
-            # Using vectors from V0:
-            #   P - V0 = v*(V1-V0) + w*(V2-V0)
-            v0v1 = v1 - v0  # (chunk, 1, 2)
-            v0v2 = v2 - v0
-            v0p = p - v0  # (chunk, H*W, 2) via broadcasting
-
-            # Solve 2x2 system using dot products (Cramer's rule)
-            d00 = (v0v1 * v0v1).sum(-1)  # (chunk, 1)
-            d01 = (v0v1 * v0v2).sum(-1)
-            d11 = (v0v2 * v0v2).sum(-1)
-            d20 = (v0p * v0v1).sum(-1)  # (chunk, H*W)
-            d21 = (v0p * v0v2).sum(-1)
-
-            denom = d00 * d11 - d01 * d01
-            # Reject degenerate UV triangles.
-            #
-            # If we "fix" denom by setting it to 1 for near-zero-area triangles,
-            # barycentrics collapse to (1,0,0) and every pixel appears "inside"
-            # that triangle. That inflates coverage to ~100% and makes the CPU
-            # path query the NeRF for atlas background pixels.
-            degenerate = torch.abs(denom) < 1e-12
-            denom_safe = torch.where(degenerate, torch.ones_like(denom), denom)
-
-            # bary_v is weight for V1, bary_w is weight for V2
-            bary_v = (d11 * d20 - d01 * d21) / denom_safe  # (chunk, H*W)
-            bary_w = (d00 * d21 - d01 * d20) / denom_safe
-            bary_u = 1.0 - bary_v - bary_w  # weight for V0
-
-            # Conservative inside test to avoid cracks between adjacent triangles.
-            #
-            # GPU rasterizers typically cover shared edges consistently; a strict
-            # float barycentric test on CPU often misses boundary pixels, creating
-            # "gaps" that later show up as seams. Use an epsilon tied to texel size
-            # and allow slight overshoot above 1 due to numeric error.
-            eps = max(1e-5, 2.0 / float(texture_size))
-            inside = (
-                (bary_u >= -eps)
-                & (bary_v >= -eps)
-                & (bary_w >= -eps)
-                & (bary_u <= 1.0 + eps)
-                & (bary_v <= 1.0 + eps)
-                & (bary_w <= 1.0 + eps)
-            )  # (chunk, H*W)
-            inside = inside & (~degenerate)  # broadcast (chunk, 1) over pixels
-
-            # Distance metric for tie-breaking: deviation from center (1/3, 1/3, 1/3)
-            dist = torch.abs(bary_u - 1 / 3) + torch.abs(bary_v - 1 / 3) + torch.abs(bary_w - 1 / 3)
-            dist = torch.where(inside, dist, torch.full_like(dist, float("inf")))
-
-            # Find best triangle per pixel within this chunk
-            best_dist_chunk, best_idx_chunk = dist.min(dim=0)  # (H*W,)
-
-            # Reshape for 2D operations
-            best_dist_chunk_2d = best_dist_chunk.reshape(H, W)
-            best_idx_chunk_2d = best_idx_chunk.reshape(H, W)
-
-            # Update where this chunk has better (closer to center) triangles
-            update_mask = best_dist_chunk_2d < min_dist
-
-            # Update minimum distance
-            min_dist = torch.where(update_mask, best_dist_chunk_2d, min_dist)
-
-            # Update triangle IDs (add chunk offset to get global face index)
-            new_tri_ids = start + best_idx_chunk_2d
-            triangle_ids = torch.where(update_mask, new_tri_ids, triangle_ids)
-
-            # Gather and update barycentric coordinates
-            # best_idx_chunk indexes into chunk dimension [0, chunk_size_actual)
-            # pixel_arange indexes into pixel dimension [0, H*W)
-            new_bary = torch.stack(
-                [
-                    bary_u[best_idx_chunk, pixel_arange],
-                    bary_v[best_idx_chunk, pixel_arange],
-                    bary_w[best_idx_chunk, pixel_arange],
-                ],
-                dim=-1,
-            ).reshape(H, W, 3)
-            bary_coords = torch.where(update_mask.unsqueeze(-1), new_bary, bary_coords)
-
-    # Clamp/renormalize barycentrics for numeric stability on boundary pixels we
-    # accepted via the conservative test above.
-    valid = triangle_ids >= 0
-    if bool(valid.any()):
-        bc = bary_coords[valid].clamp_min(0.0)
-        bc = bc / bc.sum(dim=-1, keepdim=True).clamp_min(1e-8)
-        bary_coords[valid] = bc
-
-    return triangle_ids, bary_coords, None
+def interpolate_uv(values: Tensor, faces: Tensor, triangle_ids: Tensor, bary_coords: Tensor) -> Tensor:
+    """The vertex VALUES (V, C) at every texel, interpolated over its triangle; zero where there is none."""
+    out = values.new_zeros((triangle_ids.numel(), values.shape[1]))
+    ids = triangle_ids.flatten()
+    weights = bary_coords.reshape(-1, 3)
+    for texels in (ids >= 0).nonzero().squeeze(1).split(RASTER_BATCH):
+        out[texels] = (values[faces[ids[texels]]] * weights[texels, :, None]).sum(dim=1)
+    return out.view(*triangle_ids.shape, values.shape[1])
 
 
 def pad_textures_nearest(
@@ -387,7 +253,6 @@ def unwrap_mesh_with_xatlas_v2(
     faces: Tensor,
     vertex_normals: Tensor,
     texture_size: int = 1024,
-    use_gpu: bool = True,
 ) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor]:
     """Unwrap mesh using xatlas and rasterize to get per-pixel 3D positions/normals.
 
@@ -396,7 +261,6 @@ def unwrap_mesh_with_xatlas_v2(
         faces: Mesh faces (F, 3)
         vertex_normals: Vertex normals (V, 3)
         texture_size: Texture resolution
-        use_gpu: Whether to use GPU rasterization (requires nvdiffrast)
 
     Returns:
         uv_coords: UV coordinates per UV vertex; UV vertices are the mesh's, split at chart seams (V_uv, 2)
@@ -421,7 +285,6 @@ def unwrap_mesh_with_xatlas_v2(
     # uvs: (num_new_verts, 2), indices: (F, 3) indexing into uvs
     uv_coords = torch.from_numpy(uvs.astype(np.float32)).to(device)
     uv_faces = torch.from_numpy(indices.astype(np.int64)).to(device)
-    texture_uvs = uv_coords[uv_faces]  # (F, 3, 2)
 
     # Map UV vertices back to the original mesh vertex indices.
     #
@@ -430,22 +293,13 @@ def unwrap_mesh_with_xatlas_v2(
     # order. Using vmapping keeps UV rasterization -> 3D interpolation aligned, which
     # avoids corner swaps / wrong surface points.
     vmapping_t = torch.from_numpy(vmapping.astype(np.int64)).to(device)  # (num_new_verts,)
-    faces_uv_order = vmapping_t[uv_faces]  # (F, 3) original vertex indices per UV corner
-
-    if not torch.equal(faces_uv_order, faces):
-        CONSOLE.print("[yellow]xatlas remapped face corner order; using vmapping for geometry alignment")
 
     CONSOLE.print(f"[green]UV unwrapping complete: {len(uvs)} UV vertices")
 
     # Rasterize UV space
     CONSOLE.print(f"Rasterizing UV space ({texture_size}x{texture_size})...")
 
-    if use_gpu and NVDIFFRAST_AVAILABLE and device.type == "cuda":
-        triangle_ids, bary_coords, rast_out = rasterize_uv_gpu(uv_coords, uv_faces, texture_size, device)
-    else:
-        if use_gpu and not NVDIFFRAST_AVAILABLE:
-            CONSOLE.print("[yellow]nvdiffrast not available, falling back to CPU rasterization")
-        triangle_ids, bary_coords, rast_out = rasterize_uv_cpu(uv_coords, uv_faces, texture_size)
+    triangle_ids, bary_coords = rasterize_uv(uv_coords, uv_faces, texture_size)
 
     # Valid mask: pixels that belong to a triangle (atlas background stays invalid)
     valid_mask = triangle_ids >= 0
@@ -475,95 +329,39 @@ def unwrap_mesh_with_xatlas_v2(
         b = (-dp1 * duv2[:, 0:1] + dp2 * duv1[:, 0:1]) * r
         return t, b
 
-    if use_gpu and NVDIFFRAST_AVAILABLE and device.type == "cuda" and rast_out is not None:
-        # Interpolate on the UV vertex domain directly using nvdiffrast.
-        #
-        # Why:
-        # - Interpreting rasterizer barycentrics manually is easy to get subtly wrong
-        #   once seam splits / corner reindexing enter the picture.
-        # - dr.interpolate(...) performs interpolation in exactly the same space as
-        #   rasterization, which fixed the global "grain/noise" pattern seen in the
-        #   v2 GPU texture output.
-        assert dr is not None, "nvdiffrast is required for GPU interpolation"
-        pos_uv = vertices[vmapping_t].contiguous()  # (V_uv, 3)
-        nrm_uv = vertex_normals[vmapping_t].contiguous()  # (V_uv, 3)
-        uv_faces_int = uv_faces.int().contiguous()
+    pos_uv = vertices[vmapping_t]  # (V_uv, 3)
+    nrm_uv = vertex_normals[vmapping_t]  # (V_uv, 3)
 
-        interp_pos, _ = dr.interpolate(pos_uv.unsqueeze(0), rast_out, uv_faces_int)  # type: ignore
-        interp_nrm, _ = dr.interpolate(nrm_uv.unsqueeze(0), rast_out, uv_faces_int)  # type: ignore
+    origins = interpolate_uv(pos_uv, uv_faces, triangle_ids, bary_coords)
+    normals = torch.nn.functional.normalize(interpolate_uv(nrm_uv, uv_faces, triangle_ids, bary_coords), dim=-1)
 
-        origins = interp_pos[0]
-        normals = torch.nn.functional.normalize(interp_nrm[0], dim=-1)
+    # Tangent frame on the UV vertex domain, then interpolate to pixels.
+    face_t, face_b = compute_face_tangent_bitangent(pos_uv[uv_faces], uv_coords[uv_faces])
 
-        # Tangent frame on the UV vertex domain, then interpolate to pixels.
-        uv_f = uv_coords[uv_faces]  # (F, 3, 2)
-        pos_f = pos_uv[uv_faces]  # (F, 3, 3)
-        face_t, face_b = compute_face_tangent_bitangent(pos_f, uv_f)
+    V_uv = uv_coords.shape[0]
+    idx_flat = uv_faces.reshape(-1)
+    t_sum = torch.zeros((V_uv, 3), device=device, dtype=pos_uv.dtype)
+    b_sum = torch.zeros((V_uv, 3), device=device, dtype=pos_uv.dtype)
+    t_sum.index_add_(0, idx_flat, face_t.repeat_interleave(3, dim=0))
+    b_sum.index_add_(0, idx_flat, face_b.repeat_interleave(3, dim=0))
 
-        V_uv = uv_coords.shape[0]
-        idx_flat = uv_faces.reshape(-1)
-        t_sum = torch.zeros((V_uv, 3), device=device, dtype=pos_uv.dtype)
-        b_sum = torch.zeros((V_uv, 3), device=device, dtype=pos_uv.dtype)
-        t_sum.index_add_(0, idx_flat, face_t.repeat_interleave(3, dim=0))
-        b_sum.index_add_(0, idx_flat, face_b.repeat_interleave(3, dim=0))
+    # Orthonormalize tangents against UV-domain normals.
+    t_ortho = t_sum - nrm_uv * (t_sum * nrm_uv).sum(dim=-1, keepdim=True)
+    t_fallback = fallback_tangent_from_normal(nrm_uv)
+    use_fallback = t_ortho.norm(dim=-1, keepdim=True) < 1e-6
+    t_ortho = torch.where(use_fallback, t_fallback, t_ortho)
+    t_ortho = safe_normalize(t_ortho)
 
-        # Orthonormalize tangents against UV-domain normals.
-        t_ortho = t_sum - nrm_uv * (t_sum * nrm_uv).sum(dim=-1, keepdim=True)
-        t_fallback = fallback_tangent_from_normal(nrm_uv)
-        use_fallback = t_ortho.norm(dim=-1, keepdim=True) < 1e-6
-        t_ortho = torch.where(use_fallback, t_fallback, t_ortho)
-        t_ortho = safe_normalize(t_ortho)
+    # Handedness sign so that bitangent = sign * cross(n, t).
+    c = torch.cross(nrm_uv, t_ortho, dim=-1)
+    s = torch.sign((c * b_sum).sum(dim=-1, keepdim=True))
+    s = torch.where(s == 0, torch.ones_like(s), s)
 
-        # Handedness sign so that bitangent = sign * cross(n, t).
-        b_ref = b_sum
-        c = torch.cross(nrm_uv, t_ortho, dim=-1)
-        s = torch.sign((c * b_ref).sum(dim=-1, keepdim=True))
-        s = torch.where(s == 0, torch.ones_like(s), s)
-
-        interp_t, _ = dr.interpolate(t_ortho.unsqueeze(0), rast_out, uv_faces_int)  # type: ignore
-        interp_s, _ = dr.interpolate(s.unsqueeze(0), rast_out, uv_faces_int)  # type: ignore
-
-        tangents = interp_t[0]
-        tangent_sign = interp_s[0]
-        tangents = tangents - normals * (tangents * normals).sum(dim=-1, keepdim=True)
-        tangents = safe_normalize(tangents)
-        tangent_sign = torch.sign(tangent_sign)
-        tangent_sign = torch.where(tangent_sign == 0, torch.ones_like(tangent_sign), tangent_sign)
-    else:
-        # Clamp triangle IDs for gathering (invalid will be masked out anyway)
-        triangle_ids_clamped = triangle_ids.clamp(min=0)
-
-        # Get vertex indices for each pixel's triangle (aligned to UV corner order)
-        pixel_faces = faces_uv_order[triangle_ids_clamped]  # (H, W, 3)
-
-        # Gather vertex positions and normals
-        pixel_verts = vertices[pixel_faces]  # (H, W, 3, 3)
-        pixel_norms = vertex_normals[pixel_faces]  # (H, W, 3, 3)
-
-        # Interpolate using barycentric coordinates
-        bary = bary_coords.unsqueeze(-1)  # (H, W, 3, 1)
-        origins = (pixel_verts * bary).sum(dim=2)  # (H, W, 3)
-        normals = (pixel_norms * bary).sum(dim=2)  # (H, W, 3)
-        normals = torch.nn.functional.normalize(normals, dim=-1)
-
-        # Per-face tangents from (pos, uv) in UV corner order, gathered by triangle id.
-        face_pos = vertices[faces_uv_order]  # (F, 3, 3)
-        face_t, face_b = compute_face_tangent_bitangent(face_pos, texture_uvs)  # (F, 3)
-
-        face_t_pix = face_t[triangle_ids_clamped]  # (H, W, 3)
-        face_b_pix = face_b[triangle_ids_clamped]  # (H, W, 3)
-
-        tangents = face_t_pix - normals * (face_t_pix * normals).sum(dim=-1, keepdim=True)
-        tangents = torch.where(
-            tangents.norm(dim=-1, keepdim=True) < 1e-6,
-            fallback_tangent_from_normal(normals),
-            tangents,
-        )
-        tangents = safe_normalize(tangents)
-
-        c = torch.cross(normals, tangents, dim=-1)
-        tangent_sign = torch.sign((c * face_b_pix).sum(dim=-1, keepdim=True))
-        tangent_sign = torch.where(tangent_sign == 0, torch.ones_like(tangent_sign), tangent_sign)
+    tangents = interpolate_uv(t_ortho, uv_faces, triangle_ids, bary_coords)
+    tangents = tangents - normals * (tangents * normals).sum(dim=-1, keepdim=True)
+    tangents = safe_normalize(tangents)
+    tangent_sign = torch.sign(interpolate_uv(s, uv_faces, triangle_ids, bary_coords))
+    tangent_sign = torch.where(tangent_sign == 0, torch.ones_like(tangent_sign), tangent_sign)
 
     CONSOLE.print("[green]Rasterization complete")
 
@@ -950,7 +748,6 @@ def export_textured_mesh_v2(
     output_dir: Path,
     texture_size: int = 2048,
     num_cameras: int = 3,
-    use_gpu_rasterization: bool = True,
     pad_px: int = 32,
     camera_index: int = 0,
     normal_map_convention: Literal["opengl", "directx"] = "opengl",
@@ -965,7 +762,6 @@ def export_textured_mesh_v2(
         texture_size: Texture resolution
         num_cameras: Training cameras averaged per texel for RGB; unused for `appearance == "pbr"` fields,
             whose base colour is the field's "diffuse" output, so their rgb.png is the shaded colour along the normal.
-        use_gpu_rasterization: Whether to use GPU rasterization
         pad_px: Number of pixels to dilate charts outward to avoid seam bleeding
         camera_index: Camera index used for appearance embeddings, if the model uses them.
         normal_fd_step: Bake the normal map from central differences of the SDF over this fraction of the mesh's
@@ -994,7 +790,6 @@ def export_textured_mesh_v2(
             faces,
             vertex_normals,
             texture_size=texture_size,
-            use_gpu=use_gpu_rasterization,
         )
     )
     # Helpful debug signal: many unwraps have low coverage because the atlas is

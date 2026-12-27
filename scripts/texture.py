@@ -1,6 +1,6 @@
 """
-Script to texture an existing mesh file: xatlas UV unwrap and per-texel queries of the model, with the texels
-rasterized on the CPU or on the GPU (nvdiffrast).
+Script to texture an existing mesh file: xatlas UV unwrap and per-texel queries of the model, on the device the
+model runs on.
 """
 
 from __future__ import annotations
@@ -35,8 +35,6 @@ class TextureMesh:
     """Pixels per side of the texture image."""
     target_num_faces: Union[int, float, None] = 50000
     """Target number of faces for the mesh to texture. If < 1, it is a fraction of the original mesh faces."""
-    method: Literal["cpu", "gpu"] = "gpu"
-    """Where the texels are rasterized: "gpu" (nvdiffrast) or "cpu"."""
     num_cameras: int = 3
     """Training cameras averaged per texel for the RGB bake. Unused for models trained with
     `--pipeline.model.sdf-field.appearance pbr`: their base colour is the field's diffuse output and their
@@ -98,14 +96,12 @@ class TextureMesh:
                 if field is not None and hasattr(field, "use_average_appearance_embedding"):
                     field.use_average_appearance_embedding = self.use_average_appearance_embedding
 
-        CONSOLE.print(f"[green]Texturing on the {self.method}")
         texture_utils_v2.export_textured_mesh_v2(
             mesh,
             pipeline,
             output_dir=self.output_dir,
             texture_size=self.num_pixels_per_side,
             num_cameras=self.num_cameras,
-            use_gpu_rasterization=(self.method == "gpu"),
             pad_px=self.pad_px,
             camera_index=0 if self.appearance_idx is None else self.appearance_idx,
             normal_map_convention=self.normal_map_convention,
