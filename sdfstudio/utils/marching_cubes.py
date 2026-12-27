@@ -37,14 +37,15 @@ def get_surface_sliding(
     coarse_mask=None,
     output_path: Path = Path("test.ply"),
     simplify_mesh=True,
+    crop_size=512,
 ):
-    assert resolution % 512 == 0
+    assert resolution % crop_size == 0
     if coarse_mask is not None:
         # we need to permute here as pytorch's grid_sample use (z, y, x)
         coarse_mask = coarse_mask.permute(2, 1, 0)[None, None].cuda().float()
 
     resN = resolution
-    cropN = 512
+    cropN = crop_size
     level = 0
     N = resN // cropN
 
@@ -134,6 +135,17 @@ def get_surface_sliding(
                         pts_sdf = pts_sdf.reshape(-1)
 
                     threshold /= 2.0
+
+                # Values far from the surface are estimated from coarse samples, differently in each
+                # crop. On a face two crops share both need the field's own values, or their
+                # surfaces do not meet there and the mesh is torn.
+                values = pts_sdf.reshape(cropN, cropN, cropN)
+                for axis, index in enumerate((i, j, k)):
+                    for side, shared in ((0, index > 0), (cropN - 1, index < N - 1)):
+                        if shared:
+                            face = values.select(axis, side)
+                            pts = points_pyramid[-1].select(axis + 1, side).reshape(3, -1).T
+                            face.copy_(evaluate(pts.contiguous()).reshape(face.shape))
 
                 z = pts_sdf.detach().cpu().numpy()
 
