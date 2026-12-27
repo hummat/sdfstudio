@@ -57,7 +57,7 @@ CONSOLE = Console(width=120)
 SUBPIXELS = 16
 """Positions per texel side that the coverage test snaps the UV vertices to, as graphics hardware does."""
 
-RASTER_BATCH = 1 << 21
+RASTER_BATCH = 1 << 19
 """Texels tested or filled at once, which bounds the memory the rasterizer takes beside its result."""
 
 
@@ -99,22 +99,18 @@ def rasterize_uv(uv_coords: Tensor, faces: Tensor, texture_size: int) -> tuple[T
     ends = counts.cumsum(0)
 
     ids = torch.full((size * size,), num_faces, dtype=torch.long, device=faces.device)
-    start = 0
-    while start < num_faces:
-        done = int(ends[start - 1]) if start else 0
-        # as many whole triangles as the batch holds, at least one
-        stop = max(start + 1, int(torch.searchsorted(ends, done + RASTER_BATCH, right=True)))
-        batch = counts[start:stop]
-        face = torch.arange(start, stop, device=faces.device).repeat_interleave(batch)
-        index = torch.arange(face.shape[0], device=faces.device)
-        index -= (ends[start:stop] - batch - done).repeat_interleave(batch)
+    total = int(counts.sum())
+    # every box's texels in one row of numbers, so that a batch can also be a part of one large triangle's box
+    for first in range(0, total, RASTER_BATCH):
+        index = torch.arange(first, min(first + RASTER_BATCH, total), device=faces.device)
+        face = torch.searchsorted(ends, index, right=True)
+        index -= ends[face] - counts[face]
         column = low[face, 0] + index % width[face, 0]
         row = low[face, 1] + index // width[face, 0]
         offset = torch.stack([column, row], dim=-1)[:, None] * SUBPIXELS + half - snapped[face]
         edge = edges[face]
         inside = (edge[..., 0] * offset[..., 1] - edge[..., 1] * offset[..., 0] >= least[face]).all(dim=-1)
         ids.scatter_reduce_(0, (row * size + column)[inside], face[inside], reduce="amin")
-        start = stop
 
     covered = (ids < num_faces).nonzero().squeeze(1)
     ids[ids == num_faces] = -1

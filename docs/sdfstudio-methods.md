@@ -280,7 +280,7 @@ better.
 Measured on `neus-grid` at 10k steps (seed 42), F@0.1 / F@0.05 on the ground-truth surface the cameras see, against
 the same recipe with `pbr`:
 
-| appearance | tarian | warrior-horseback | c3po | steel thermos |
+| appearance | tarian | warrior-horseback | glossy plastic figure | steel thermos |
 | --- | --- | --- | --- | --- |
 | `radiance` | -0.003 / +0.001 | +0.007 / +0.012 | | breaks: normal consistency 0.974 to 0.914, accuracy p90 0.03 to 2.7 mm |
 | `reflective` | -0.011 / -0.026 | +0.005 / +0.014 | tie | tie |
@@ -476,7 +476,7 @@ sdf-train ... --pipeline.model.mono-normal-loss-mult 0.064 --pipeline.model.mono
 
 Measured on the grid recipe (NeuS on a hash grid, PBR colour, real photos cropped to the object) with the decay ending at step 5000, F@0.1 / F@0.05 on the ground-truth surface the training cameras see, against the same recipe without a prior:
 
-| prior and weight | steps | tarian | warrior-horseback | c3po |
+| prior and weight | steps | tarian | warrior-horseback | glossy plastic figure |
 |---|---|---|---|---|
 | `moge3`, 0.064 | 10k | +0.011 / +0.014 (seed 7: +0.015 / +0.019) | +0.015 / +0.026 | +0.003 / +0.003 |
 | `moge3`, 0.064 | 20k | +0.006 / +0.007, +0.007 / +0.009 | +0.008 / +0.010, +0.007 / +0.012 | |
@@ -485,9 +485,9 @@ Measured on the grid recipe (NeuS on a hash grid, PBR colour, real photos croppe
 | `marigold`, 0.05 | 20k | -0.003 (F@0.1) | +0.007 / +0.009 | |
 | `marigold`, 0.05, no decay | 10k | -0.024 / -0.060 | -0.088 / -0.180 | |
 
-Rows without a seed use seed 42. The 20k rows hold one comparison each against controls at seeds 42 and 7, and the controls' seed spread is 0.002 to 0.004 F@0.1. c3po is a real capture of black glossy plastic. On warrior-horseback at 10k, `moge3` also raises normal consistency by 0.018 and lowers the 90th-percentile accuracy from 0.283 to 0.126 mm. A weight that followed image texture lost as well.
+Rows without a seed use seed 42. The 20k rows hold one comparison each against controls at seeds 42 and 7, and the controls' seed spread is 0.002 to 0.004 F@0.1. The glossy plastic figure is a private capture of black glossy plastic. On warrior-horseback at 10k, `moge3` also raises normal consistency by 0.018 and lowers the 90th-percentile accuracy from 0.283 to 0.126 mm. A weight that followed image texture lost as well.
 
-Against the reference normals on the training frames, MoGe-3 has a median angular error of 17.2, 14.1 and 21.6 degrees (tarian, warrior-horseback, c3po) and Marigold 23.2, 18.3 and 22.7. Inside tarian's deep recesses every model we tried is off by 36 to 44 degrees, which we take as the reason a constant weight costs fine detail.
+Against the reference normals on the training frames, MoGe-3 has a median angular error of 17.2, 14.1 and 21.6 degrees (tarian, warrior-horseback, glossy plastic figure) and Marigold 23.2, 18.3 and 22.7. Inside tarian's deep recesses every model we tried is off by 36 to 44 degrees, which we take as the reason a constant weight costs fine detail.
 
 The script lists its dependencies as uv inline metadata (diffusers for Marigold, MoGe at a pinned commit, mmengine and timm for Metric3D's torch.hub code, also at a pinned commit), so `uv run` installs them into an environment of its own. The first run of a model downloads its weights, about 5 GB each. Licences of the weights:
 
@@ -628,9 +628,10 @@ Why: captures put the object at scales up to 2.6x apart in the SDF's sphere, a c
 outside the sphere, and camera-distance near planes cut visible surface when cameras come close.
 
 Measured (``neus-facto``, 10k steps, foreground fraction 0.75, against the same runs without the bound): ties on
-c3po (F@0.1 0.389 vs 0.390), the knight (0.739, inside the control's two-seed range 0.719 to 0.745), gothic_statue
-(0.779 vs 0.775), Gandalf and Guard (held-out mask IoU within 0.001). It wins where the old near plane cut surface:
-the typewriter F@0.1 0.155 vs 0.131 (the old near plane cut 8.7% of its visible surface), and the knight at 2x
+the glossy plastic figure (F@0.1 0.389 vs 0.390), the knight (0.739, inside the control's two-seed range 0.719 to
+0.745), gothic_statue (0.779 vs 0.775), figures B and C (held-out mask IoU within 0.001). It wins where the old near
+plane cut surface: the plastic typewriter model F@0.1 0.155 vs 0.131 (the old near plane cut 8.7% of its visible
+surface), and the knight at 2x
 resolution accuracy 0.190 vs 7.216 mm, F@0.1 0.768 vs 0.694. Dropping it on warrior-horseback, a centaur and a
 thermos gained 0.4 to 0.6 dB scaled PSNR and no visible geometry. With photo backgrounds on ``neus-facto`` the run
 fills the box, since the background field only replaces samples outside the unit sphere; see [Background](#background).
@@ -652,7 +653,7 @@ Where the background is rendered behind the box, it is always opaque: its last s
 lets through. Before, the field could become transparent (at a learning rate of 1e-2 its density can collapse within
 a few steps, at 5e-4 it grows too slowly), and the SDF then painted the backdrop on walls around the object. On photos
 of one miniature on white this happened in 4 of 8 finished runs, and with the opaque background in none of 11.
-Tarian and Gandalf score as before (F@0.1 visible 0.889 in both, held-out mask IoU 0.945 and 0.946). The guarantee
+Tarian and figure B score as before (F@0.1 visible 0.889 in both, held-out mask IoU 0.945 and 0.946). The guarantee
 does not cover ``neus-facto`` without the object collider, which merges the background into samples
 outside the unit sphere.
 
@@ -660,9 +661,10 @@ Why: under the object bound a ``neus-facto`` background field never saw a sample
 painted the background with object density and filled the box.
 
 Measured: on ``neus-grid``, photo backgrounds beat masked photos by F@0.1 +0.033, +0.036 and +0.011 on three GT scenes
-(one seed each). On ``neus-facto`` (10k steps, PBR, foreground fraction 0.75, against runs on masked photos), Guard kept its
-geometry (held-out mask IoU 0.938 vs 0.944) and gained 0.7 dB scaled PSNR, Gandalf collapsed (the SDF filled the box
-under a tilted sheet, IoU 0.08) and c3po lost geometry (F@0.1 visible 0.418 vs 0.475, IoU 0.794 vs 0.939), so use
+(one seed each). On ``neus-facto`` (10k steps, PBR, foreground fraction 0.75, against runs on masked photos), figure C
+kept its geometry (held-out mask IoU 0.938 vs 0.944) and gained 0.7 dB scaled PSNR, figure B collapsed (the SDF filled
+the box under a tilted sheet, IoU 0.08) and the glossy plastic figure lost geometry (F@0.1 visible 0.418 vs 0.475, IoU
+0.794 vs 0.939), so use
 ``photo`` with ``neus-grid``, not with ``neus-facto``.
 
 ## Hull Start
@@ -707,7 +709,7 @@ are lost from either start.
 image's longer side). Draws ``F`` of each training batch from the ``fg_mask`` pixels dilated by the band; the rest
 stays uniform over the frame, so the mask loss still sees empty space.
 
-Why: a small object in a large frame gets a few percent of the rays (Gandalf at 1080x1920: 131 to 156 object rays of
+Why: a small object in a large frame gets a few percent of the rays (figure B at 1080x1920: 131 to 156 object rays of
 4096 per step).
 
 Measured (``neus-facto``, 10k steps, PBR, object bound, 0.75 against uniform rays, F@0.1 visible): warrior-horseback
@@ -800,7 +802,7 @@ surface (NeRO, Liu et al. 2023).
 
 Measured at 10k steps on ``neus-grid``, F@0.1 / F@0.05: tarian +0.000 / +0.002; warrior-horseback
 +0.001 / +0.011, normal consistency +0.010, accuracy p90 0.283 to 0.167 mm (horseback's F@0.05 moves up to 0.02
-between seeds, so the F gain is within noise); c3po, against its own same-seed control, -0.007 / -0.005, beyond its
+between seeds, so the F gain is within noise); the glossy plastic figure, against its own same-seed control, -0.007 / -0.005, beyond its
 seed spread of about 0.001. Ties or mixed results.
 
 ## Clipped-Highlight RGB Loss
@@ -812,7 +814,7 @@ count as clipped: the rgb loss there penalises a prediction only while it is bel
 Why: on glossy captures a saturated highlight otherwise pulls the specular lobe down to the clip value, and the
 remaining error leaks into geometry or base colour.
 
-Measured at 10k steps with ``L`` 0.98, F@0.1 / F@0.05: c3po -0.001 / +0.001 against its own same-seed control, a tie.
+Measured at 10k steps with ``L`` 0.98, F@0.1 / F@0.05: glossy plastic figure -0.001 / +0.001 against its own same-seed control, a tie.
 Not run on tarian or warrior-horseback, where no object pixel clips.
 
 # Metrics
