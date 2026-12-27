@@ -22,7 +22,8 @@ This fork ([hummat/sdfstudio](https://github.com/hummat/sdfstudio)) includes sig
 - ✅ **Modern tooling**: Migrated from pip/conda to `uv` for faster, reproducible dependency management
 - ✅ **PyTorch 2.x support**: Updated to torch>=2.0 with CPU/CUDA extras for variant selection
 - ✅ **Python 3.9–3.11 support**: Updated dependencies and full test coverage across versions
-- ✅ **Lazy loading**: Optional dependencies (Open3D, nvdiffrast) loaded only when needed
+- ✅ **Lazy loading**: Optional dependencies (Open3D) loaded only when needed
+- ✅ **Own UV rasterizer**: texture export needs no nvdiffrast, whose licence is for non-commercial use only
 - ✅ **Renamed CLI**: All commands now use `sdf-` prefix (e.g., `sdf-train`, `sdf-export`)
 
 **Bug Fixes (from upstream/fix branch):**
@@ -118,9 +119,9 @@ cd sdfstudio
 pip install -e ".[cuda]"  # or .[cpu] for CPU-only
 ```
 
-### Optional: CUDA build dependencies (faster hash encoding & GPU rasterization)
+### Optional: CUDA build dependencies (faster hash encoding)
 
-[tiny-cuda-nn](https://github.com/NVlabs/tiny-cuda-nn) provides ~2x faster hash grid encoding and [nvdiffrast](https://github.com/NVlabs/nvdiffrast) enables GPU-accelerated texture export. Both require CUDA compilation. **SDFStudio works without them** (automatic PyTorch fallback for tcnn).
+[tiny-cuda-nn](https://github.com/NVlabs/tiny-cuda-nn) provides ~2x faster hash grid encoding and requires CUDA compilation. **SDFStudio works without it** (automatic PyTorch fallback).
 
 ```bash
 # Install with CUDA build dependencies (requires CUDA toolkit)

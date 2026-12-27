@@ -102,7 +102,7 @@ class NeRFField(Field):
             field_head.set_in_dim(self.mlp_head.get_out_dim())  # type: ignore
 
     # bfloat16 instead of float16 under autocast: the ReLU features of this unbounded MLP outgrow float16
-    # during long runs (c3po's background field), and one inf feature under a saturated RGB head gives its
+    # during long runs (a capture's background field), and one inf feature under a saturated RGB head gives its
     # weight a NaN gradient (inf * 0) on every step. The grad scaler then halves its scale until 1/scale
     # overflows, and the unscale turns every zero gradient into NaN. bfloat16 has float32's range at
     # float16's speed; full float32 cost 17% more time per step.

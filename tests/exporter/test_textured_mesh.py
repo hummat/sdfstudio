@@ -90,7 +90,7 @@ def test_the_normal_map_tilts_the_way_gltf_reads_it(tmp_path):
     vertices, faces = grid(2)
     up = torch.tensor([0.0, 0.0, 1.0]).expand(len(vertices), 3)
     mesh = Mesh(torch.tensor(vertices).float(), torch.tensor(faces), up)
-    export_textured_mesh_v2(mesh, ModelOnlyPipeline(), tmp_path, texture_size=32, use_gpu_rasterization=False)
+    export_textured_mesh_v2(mesh, ModelOnlyPipeline(), tmp_path, texture_size=32)
 
     out = trimesh.load(tmp_path / "mesh.glb", process=False, force="mesh")
     assert (len(out.vertices), len(out.faces)) == (len(vertices), len(faces)), "faces share their vertices"
@@ -106,9 +106,7 @@ def test_a_fine_mesh_keeps_its_colours(tmp_path):
     vertices, faces = grid(150)
     up = torch.tensor([0.0, 0.0, 1.0]).expand(len(vertices), 3)
     mesh = Mesh(torch.tensor(vertices).float(), torch.tensor(faces), up)
-    export_textured_mesh_v2(
-        mesh, ModelOnlyPipeline(SoftModel()), tmp_path, texture_size=32, use_gpu_rasterization=False
-    )
+    export_textured_mesh_v2(mesh, ModelOnlyPipeline(SoftModel()), tmp_path, texture_size=32)
     out = trimesh.load(tmp_path / "mesh.glb", process=False, force="mesh")
     assert np.asarray(out.visual.material.baseColorTexture)[16, 16, 0] == pytest.approx(127, abs=2)
 
@@ -141,7 +139,6 @@ def test_no_normal_map_blurrier_than_the_mesh(tmp_path):
             ModelOnlyPipeline(RippledModel()),
             tmp_path,
             texture_size=256,
-            use_gpu_rasterization=False,
             normal_fd_step=step,
         )
         (out,) = trimesh.load(tmp_path / "mesh.glb", process=False).geometry.values()
