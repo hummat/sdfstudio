@@ -148,6 +148,7 @@ class Trainer:
                 grad_scaler=self.grad_scaler,  # type: ignore
                 pipeline=self.pipeline,  # type: ignore
                 config=self.config.trainer,  # type: ignore
+                save_checkpoint=self.save_checkpoint,
             )
         )
 

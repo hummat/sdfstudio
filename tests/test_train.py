@@ -157,5 +157,30 @@ def test_stop_on_fog_ends_the_training_without_saving(monkeypatch, tmp_path):
     assert not list(tmp_path.rglob("*.ckpt"))
 
 
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.parametrize(("fog", "code"), [(0.0, neus.SOFT_EXIT_CODE), (neus.FOG, neus.FOG_EXIT_CODE)])
+@torch.amp.autocast("cuda", enabled=False)
+def test_stop_on_soft_ends_a_weak_training_with_a_checkpoint(monkeypatch, tmp_path, fog, code):
+    """A surface that is softer than usual but no fog ends the run with a checkpoint to go on from; `stop_on_fog`
+    comes first where the surface is fog."""
+    monkeypatch.setattr(neus, "SHARPNESS_STEP", 1)
+    monkeypatch.setattr(neus, "FOG", fog)
+    config = set_reduced_config(copy.deepcopy(method_configs["neus-grid"]))
+    config.machine.num_gpus = 0
+    config.pipeline.model.stop_on_fog = True
+    config.pipeline.model.stop_on_soft = True
+    config.output_dir = tmp_path
+    config.experiment_name = "pytest-soft"
+    config.timestamp = "test"
+    writer.EVENT_WRITERS.clear()
+
+    with pytest.raises(SystemExit) as stopped:
+        launch(train_loop, num_gpus_per_machine=0, config=config)
+
+    assert stopped.value.code == code
+    saved = [path.name for path in tmp_path.rglob("*.ckpt")]
+    assert saved == (["step-000000001.ckpt"] if code == neus.SOFT_EXIT_CODE else [])
+
+
 if __name__ == "__main__":
     test_train()

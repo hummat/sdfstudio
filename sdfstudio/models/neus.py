@@ -67,6 +67,8 @@ SOFT_SURFACE = (
 )
 FOG_EXIT_CODE = 86
 """Exit code of a training that `stop_on_fog` ended."""
+SOFT_EXIT_CODE = 87
+"""Exit code of a training that `stop_on_soft` ended."""
 ONE_LIGHT = (
     "This run learns PPISP without the appearance embedding (mini-mesh: train --fixed-light), which assumes one light "
     "fixed to the object: drop it for a turntable, flash, torch or a light that moved. "
@@ -96,6 +98,10 @@ class NeuSModelConfig(SurfaceModelConfig):
     """End the training with exit code 86 (`FOG_EXIT_CODE`) instead of only warning when the surface is still a soft fog
     at step 2000, so that a caller can start it again with `hull_init`. Nothing is saved on the way out. Acts only where
     the warning does: hash-grid features with `anneal_end` from 1 to 5000."""
+    stop_on_soft: bool = False
+    """The same for every surface that the warning at step 2000 is about, fog or only softer than usual, with exit code
+    87 (`SOFT_EXIT_CODE`): a caller can start it again with a monocular normal prior. It saves a checkpoint first, so
+    that the caller can also go on with this training. With both options `stop_on_fog` decides about fog."""
     hull_init: bool = False
     """Start the SDF from the object's visual hull instead of the sphere: before the first step, carve the hull from
     the training images' `fg_mask` and fit the SDF to its signed distance. The hull only sets the start; no loss
@@ -296,6 +302,10 @@ class NeuSModel(SurfaceModel):
                 if s_val < FOG and self.config.stop_on_fog:
                     CONSOLE.log(f"Ending the training (stop_on_fog), exit code {FOG_EXIT_CODE}")
                     sys.exit(FOG_EXIT_CODE)
+                if s_val < weak and self.config.stop_on_soft:
+                    training_callback_attributes.save_checkpoint(step)
+                    CONSOLE.log(f"Ending the training (stop_on_soft), exit code {SOFT_EXIT_CODE}")
+                    sys.exit(SOFT_EXIT_CODE)
 
             callbacks.append(
                 TrainingCallback(

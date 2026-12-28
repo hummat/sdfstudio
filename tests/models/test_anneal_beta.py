@@ -32,7 +32,7 @@ def _volsdf_beta(field) -> torch.Tensor:
 def test_beta_follows_the_schedule_only_when_annealed(config, beta, anneal):
     model = _model(config(use_anneal_beta=anneal, background_model="none", **SCHEDULE))
     optimizer = torch.optim.Adam(model.get_param_groups()["fields"], lr=0.01)
-    callbacks = model.get_training_callbacks(TrainingCallbackAttributes(None, None, None, None))
+    callbacks = model.get_training_callbacks(TrainingCallbackAttributes(None, None, None, None, None))
     initial = beta(model.field).item()
 
     after_step = []
