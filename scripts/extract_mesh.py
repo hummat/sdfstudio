@@ -5,6 +5,7 @@ eval.py
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
@@ -17,6 +18,7 @@ from sdfstudio.model_components.ray_samplers import save_points
 from sdfstudio.model_components.scene_colliders import ObjectCollider
 from sdfstudio.utils.eval_utils import eval_setup
 from sdfstudio.utils.marching_cubes import (
+    NoSurfaceError,
     get_surface_occupancy,
     get_surface_sliding,
     get_surface_sliding_with_contraction,
@@ -149,7 +151,10 @@ class ExtractMesh:
 def entrypoint():
     """Entrypoint for use with pyproject scripts."""
     tyro.extras.set_accent_color("bright_yellow")
-    tyro.cli(tyro.conf.FlagConversionOff[ExtractMesh]).main()
+    try:
+        tyro.cli(tyro.conf.FlagConversionOff[ExtractMesh]).main()
+    except NoSurfaceError as error:
+        sys.exit(f"[ERROR]: {error}")
 
 
 if __name__ == "__main__":
