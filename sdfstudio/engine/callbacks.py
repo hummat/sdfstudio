@@ -43,6 +43,8 @@ class TrainingCallbackAttributes:
     """reference to training pipeline"""
     config: TrainerConfig
     """the trainer config"""
+    save_checkpoint: Callable[[int], None]
+    """saves the training as it is after the given step"""
 
 
 class TrainingCallbackLocation(Enum):

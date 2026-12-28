@@ -672,7 +672,9 @@ the box under a tilted sheet, IoU 0.08) and the glossy plastic figure lost geome
 ``--pipeline.model.stop-on-fog True`` (default False) ends a training whose surface is still a soft fog at step 2000,
 where the warning appears (hash-grid NeuS with ``anneal-end`` of at most 5000), with exit code 86 and without saving.
 A script can then start it again with ``hull-init``, as mini-mesh does: a surface that is fog that late tends to stay
-one.
+one. ``--pipeline.model.stop-on-soft True`` (default False) does the same for every surface the warning is about, fog or
+not, with exit code 87 and after saving a checkpoint: mini-mesh then trains again with a normal prior, or goes on from
+the checkpoint if it cannot compute one. With both, ``stop-on-fog`` decides about fog.
 
 ``--pipeline.model.hull-init True`` (default False) on ``neus-grid``, ``neus`` and ``neus-facto``, with
 ``hull-mask-tolerance`` (0.1) and ``hull-hold-steps`` (0). Needs ``fg_mask`` in the data and
