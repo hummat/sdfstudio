@@ -326,6 +326,9 @@ class Trainer:
             self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         # save the checkpoint
         ckpt_path = self.checkpoint_dir / f"step-{step:09d}.ckpt"
+        # A stop during the save must leave no half-written checkpoint. Next to the folder: every
+        # file name in it is read as a step.
+        part = self.checkpoint_dir.parent / f"{ckpt_path.name}.part"
         torch.save(
             {
                 "step": step,
@@ -336,8 +339,9 @@ class Trainer:
                 "schedulers": {k: v.state_dict() for (k, v) in self.optimizers.schedulers.items()},
                 "scalers": self.grad_scaler.state_dict(),
             },
-            ckpt_path,
+            part,
         )
+        part.replace(ckpt_path)
         # possibly delete old checkpoints
         if self.config.trainer.save_only_latest_checkpoint:
             # delete everything else in the checkpoint folder
