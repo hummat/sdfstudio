@@ -32,7 +32,7 @@ from torch.utils.data.distributed import DistributedSampler
 from typing_extensions import Literal
 
 from sdfstudio.cameras.camera_optimizers import CameraOptimizerConfig
-from sdfstudio.cameras.cameras import CameraType
+from sdfstudio.cameras.cameras import Cameras, CameraType
 from sdfstudio.cameras.rays import RayBundle
 from sdfstudio.configs.base_types import InstantiateConfig
 from sdfstudio.data.dataparsers.blender_dataparser import BlenderDataParserConfig
@@ -353,15 +353,24 @@ class VanillaDataManager(DataManager):  # pylint: disable=abstract-method
 
     def create_eval_dataset(self) -> InputDataset:
         """Sets up the data loaders for evaluation"""
-        eval_scale = (
-            self.config.eval_camera_res_scale_factor
-            if self.config.eval_camera_res_scale_factor is not None
-            else self.config.camera_res_scale_factor * 0.5
-        )
         return GeneralizedDataset(
             dataparser_outputs=self.dataparser.get_dataparser_outputs(split=self.test_split),
-            scale_factor=eval_scale,
+            scale_factor=self._eval_scale_factor(),
         )
+
+    def _eval_scale_factor(self) -> float:
+        if self.config.eval_camera_res_scale_factor is not None:
+            return self.config.eval_camera_res_scale_factor
+        return self.config.camera_res_scale_factor * 0.5
+
+    def first_eval_camera(self) -> Cameras:
+        """The first held-out photo's camera. With none held out, the first training photo's, at the same
+        evaluation resolution."""
+        if self.eval_dataset:
+            return self.eval_dataloader.get_camera(image_idx=0)
+        camera = self.train_dataset.cameras[0:1].to(self.device)
+        camera.rescale_output_resolution(self._eval_scale_factor() / self.config.camera_res_scale_factor)
+        return camera
 
     def _get_pixel_sampler(  # pylint: disable=no-self-use
         self, dataset: InputDataset, *args: Any, **kwargs: Any

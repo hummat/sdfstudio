@@ -155,6 +155,10 @@ class Trainer:
     def train(self) -> None:
         """Train the model."""
         assert self.pipeline.datamanager.train_dataset is not None, "Missing DatsetInputs"
+        if not self.pipeline.datamanager.eval_dataset:
+            CONSOLE.print(
+                "[yellow]No photo is held out for evaluation, all of them train: skipping every evaluation.[/yellow]"
+            )
 
         self._init_viewer_state()
         if self.live:
@@ -381,6 +385,8 @@ class Trainer:
         Args:
             step: Current training step.
         """
+        if not self.pipeline.datamanager.eval_dataset:
+            return  # no held-out photos, so the data manager has no evaluation loaders
         # a batch of eval rays
         if step_check(step, self.config.trainer.steps_per_eval_batch, run_at_zero=self.config.trainer.sanity_check):
             _, eval_loss_dict, eval_metrics_dict = self.pipeline.get_eval_loss_dict(step=step)

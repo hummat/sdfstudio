@@ -42,6 +42,8 @@ class ComputePSNR:
         """Main function."""
         config, pipeline, checkpoint_path = eval_setup(self.load_config, data_path=self.data)
         assert self.output_path.suffix == ".json"
+        if not pipeline.datamanager.eval_dataset:
+            raise SystemExit("No photo was held out from this training, so there is nothing to evaluate.")
         metrics_dict, images_dict_list = pipeline.get_average_eval_image_metrics()
         self.output_path.parent.mkdir(parents=True, exist_ok=True)
         self.output_images_path.mkdir(parents=True, exist_ok=True)
