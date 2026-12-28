@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-import os
 import pickle
 import time
 from typing import TYPE_CHECKING, Literal
@@ -295,7 +294,7 @@ class Trainer:
             if load_step is None:
                 print("Loading latest checkpoint from load_dir")
                 # NOTE: this is specific to the checkpoint name format
-                load_step = sorted(int(x[x.find("-") + 1 : x.find(".")]) for x in os.listdir(load_dir))[-1]
+                load_step = max(int(path.stem.removeprefix("step-")) for path in load_dir.glob("step-*.ckpt"))
             load_path = load_dir / f"step-{load_step:09d}.ckpt"
             assert load_path.exists(), f"Checkpoint {load_path} does not exist"
             # Prefer safe loading, but fall back for older checkpoints that require full unpickling.

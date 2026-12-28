@@ -26,6 +26,7 @@ def test_eval_setup_loads_a_resumed_runs_own_latest_checkpoint(tmp_path: Path, m
     models = tmp_path / "branch" / config.trainer.relative_model_dir
     models.mkdir(parents=True)
     torch.save({"step": 5000, "pipeline": {"weights": 5000}}, models / "step-000005000.ckpt")
+    (models / "note.txt").write_text("a file of the user", "utf8")
     config_path = tmp_path / "branch" / "config.yml"
     config_path.write_text(yaml.dump(config), "utf8")
     monkeypatch.setattr(VanillaPipelineConfig, "setup", lambda self, **kwargs: _Pipeline())
