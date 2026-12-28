@@ -21,6 +21,13 @@ def _require_pymeshlab():
     return pymeshlab
 
 
+class NoSurfaceError(RuntimeError):
+    """The field has no surface inside the bounds, so there is no mesh."""
+
+    def __init__(self) -> None:
+        super().__init__("The training found no surface, so there is no mesh to extract.")
+
+
 avg_pool_3d = torch.nn.AvgPool3d(2, stride=2)
 upsample = torch.nn.Upsample(scale_factor=2, mode="nearest")
 max_pool_3d = torch.nn.MaxPool3d(3, stride=1, padding=1)
@@ -176,6 +183,8 @@ def get_surface_sliding(
                     # meshcrop.export(f"{i}_{j}_{k}.ply")
                     meshes.append(meshcrop)
 
+    if not meshes:
+        raise NoSurfaceError
     combined = trimesh.util.concatenate(meshes)
 
     if return_mesh:
@@ -351,6 +360,8 @@ def get_surface_sliding_with_contraction(
                     meshcrop = trimesh.Trimesh(verts, faces, normals)
                     meshes.append(meshcrop)
 
+    if not meshes:
+        raise NoSurfaceError
     combined = trimesh.util.concatenate(meshes)
     combined.merge_vertices(digits_vertex=6)
 

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 import torch
 import trimesh
 
-from sdfstudio.utils.marching_cubes import get_surface_sliding
+from scripts import extract_mesh
+from sdfstudio.utils.marching_cubes import NoSurfaceError, get_surface_sliding
 
 
 def test_surface_sliding_is_closed_where_crops_meet(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -24,3 +27,25 @@ def test_surface_sliding_is_closed_where_crops_meet(monkeypatch: pytest.MonkeyPa
 
     assert isinstance(mesh, trimesh.Trimesh)
     assert mesh.is_watertight
+
+
+def test_a_field_without_a_surface_writes_no_mesh(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    pytest.importorskip("skimage")
+    monkeypatch.setattr(torch.Tensor, "cuda", lambda self, *args, **kwargs: self)
+    mesh = tmp_path / "mesh.ply"
+
+    with pytest.raises(NoSurfaceError):
+        get_surface_sliding(lambda x: torch.ones_like(x[:, 0]), resolution=64, crop_size=64, output_path=mesh)
+
+    assert not mesh.exists()
+
+
+def test_extract_mesh_says_in_one_sentence_that_there_is_no_surface(monkeypatch: pytest.MonkeyPatch) -> None:
+    def main(self: extract_mesh.ExtractMesh) -> None:
+        raise NoSurfaceError
+
+    monkeypatch.setattr(extract_mesh.ExtractMesh, "main", main)
+    monkeypatch.setattr("sys.argv", ["sdf-extract-mesh", "--load-config", "config.yml"])
+
+    with pytest.raises(SystemExit, match="The training found no surface"):
+        extract_mesh.entrypoint()
